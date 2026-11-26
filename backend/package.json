@@ -1,0 +1,19 @@
+{
+  "name": "geoverify-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GeoVerify verification backend: challenges, attestation verification, risk engine, signed decisions.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "demo": "node scripts/demo.ts",
+    "hash-key": "node scripts/hash-key.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

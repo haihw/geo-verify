@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000002",
+  "platform": "android",
+  "sdk": { "name": "geoverify-android", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "0b6f3d0e-8c47-4a8f-b1a4-6f2a9c1e7d33", "os_name": "Android", "os_version": "15", "model": "Pixel 8", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700002500,
+  "collection_duration_ms": 2210,
+  "location": {
+    "status": "collected",
+    "permission": "precise",
+    "fixes": [
+      { "latitude": 21.028390, "longitude": 105.854050, "horizontal_accuracy_m": 21.0, "altitude_m": 12.0, "vertical_accuracy_m": 6.0, "speed_mps": 0.3, "speed_accuracy_mps": 0.8, "course_deg": 87.0, "course_accuracy_deg": 45.0, "timestamp_ms": 1795700000600, "age_ms": 1900, "provider": "fused", "simulated": false, "from_accessory": null },
+      { "latitude": 21.028455, "longitude": 105.854102, "horizontal_accuracy_m": 11.0, "altitude_m": 12.5, "vertical_accuracy_m": 4.0, "speed_mps": 0.2, "speed_accuracy_mps": 0.6, "course_deg": 91.0, "course_accuracy_deg": 40.0, "timestamp_ms": 1795700001600, "age_ms": 900, "provider": "fused", "simulated": false, "from_accessory": null },
+      { "latitude": 21.028498, "longitude": 105.854140, "horizontal_accuracy_m": 6.5, "altitude_m": 12.9, "vertical_accuracy_m": 3.5, "speed_mps": 0.1, "speed_accuracy_mps": 0.5, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002300, "age_ms": 200, "provider": "fused", "simulated": false, "from_accessory": null }
+    ],
+    "local_anomalies": []
+  },
+  "integrity": { "status": "collected", "indicators": [] },
+  "network": { "status": "collected", "connection_type": "cellular", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": "vn" },
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.79, "accel_magnitude_stddev": 0.18, "gyro_magnitude_mean": 0.03, "gyro_magnitude_stddev": 0.012 }
+}

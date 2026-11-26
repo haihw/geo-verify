@@ -1,0 +1,254 @@
+import Foundation
+import Testing
+@testable import GeoVerify
+
+@Suite("Configuration, policy and small utilities")
+struct ConfigurationTests {
+    private func resolve(_ key: String = "pk_live_abc", _ environment: GeoVerifyConfiguration.Environment = .production) -> ResolvedConfiguration? {
+        ResolvedConfiguration(GeoVerifyConfiguration(clientKey: key, environment: environment))
+    }
+
+    @Test("Production and sandbox base URLs")
+    func baseURLs() {
+        #expect(resolve()?.baseURL.absoluteString == "https://api.geoverify.example")
+        #expect(resolve("pk_test_x", .sandbox)?.baseURL.absoluteString == "https://sandbox.api.geoverify.example")
+        #expect(resolve()?.endpoint("challenges").absoluteString == "https://api.geoverify.example/v1/challenges")
+        let prefixed = resolve("pk_x", .custom(URL(string: "https://geo.example.com/api/")!))
+        #expect(prefixed?.endpoint("attestations/apple").absoluteString == "https://geo.example.com/api/v1/attestations/apple")
+        #expect(prefixed?.storageScope == "https://geo.example.com/api")
+    }
+
+    @Test("Client key validation", arguments: [
+        ("pk_live_abc", true), ("  pk_live_abc\n", true), ("", false), ("   ", false),
+        ("pk live", false), ("sk_live_secret", false), ("SK_LIVE_SECRET", false), ("pk_é", false),
+    ])
+    func clientKeys(key: String, valid: Bool) {
+        #expect((resolve(key) != nil) == valid)
+    }
+
+    @Test("Custom URLs: HTTPS anywhere, HTTP only on loopback", arguments: [
+        ("https://geo.example.com", true), ("http://localhost:8080", true), ("http://127.0.0.1:3000", true),
+        ("http://[::1]:3000", true), ("http://LOCALHOST", true), ("http://example.com", false),
+        ("http://192.168.1.10:8080", false), ("ftp://example.com", false), ("mailto:a@example.com", false), ("file:///tmp", false),
+    ])
+    func customURLs(url: String, valid: Bool) throws {
+        let parsed = try #require(URL(string: url))
+        #expect((resolve("pk_x", .custom(parsed)) != nil) == valid, "\(url)")
+    }
+
+    @Test("Policy: missing → local defaults")
+    func policyDefaults() {
+        let policy = VerificationPolicy(wire: nil)
+        #expect(policy == .defaults)
+        #expect(policy.attestation == .preferred)
+        #expect(policy.location == LocationPolicy(desiredAccuracyM: 100, timeoutMs: 8000, maxFixAgeMs: 30_000, maxFixes: 3))
+        #expect(policy.motion == MotionPolicy(enabled: true, windowMs: 1000, sampleRateHz: 50))
+        #expect(policy.networkEnabled && policy.integrityEnabled)
+    }
+
+    private func decodePolicy(_ json: String) throws -> VerificationPolicy {
+        VerificationPolicy(wire: try JSONDecoder().decode(PolicyWire.self, from: Data(json.utf8)))
+    }
+
+    @Test("Policy: remote values replace defaults; out-of-range values are clamped")
+    func policyOverrides() throws {
+        let policy = try decodePolicy("""
+        {"attestation":"disabled","location":{"desired_accuracy_m":25,"timeout_ms":5000.0,"max_fix_age_ms":10000,"max_fixes":50},
+         "motion":{"enabled":false,"window_ms":2000,"sample_rate_hz":1000},"network":{"enabled":false},
+         "integrity_checks":{"enabled":false},"future":{"x":true}}
+        """)
+        #expect(policy.attestation == .disabled)
+        #expect(policy.location == LocationPolicy(desiredAccuracyM: 25, timeoutMs: 5000, maxFixAgeMs: 10_000, maxFixes: 20))
+        #expect(policy.motion == MotionPolicy(enabled: false, windowMs: 2000, sampleRateHz: 100))
+        #expect(!policy.networkEnabled)
+        #expect(!policy.integrityEnabled)
+    }
+
+    @Test("Policy: an unknown attestation mode never disables attestation; wrong types fall back")
+    func policyLenient() throws {
+        let policy = try decodePolicy("""
+        {"attestation":"sometimes","location":{"timeout_ms":"soon","max_fixes":0},"motion":{"enabled":"yes"}}
+        """)
+        #expect(policy.attestation == .preferred)
+        #expect(policy.location.timeoutMs == 8000)
+        #expect(policy.location.maxFixes == 1)
+        #expect(policy.motion.enabled)
+    }
+
+    @Test("A challenge with a malformed policy still decodes, with defaults")
+    func malformedPolicyInChallenge() throws {
+        let json = #"{"challenge_id":"chl_x","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","policy":"nonsense"}"#
+        let body = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(json.utf8))
+        #expect(body.policy == nil)
+        #expect(VerificationPolicy(wire: body.policy) == .defaults)
+    }
+
+    @Test("Options: timeout normalisation")
+    func options() {
+        #expect(VerificationOptions().timeout == 15)
+        #expect(VerificationOptions(timeout: .nan).effectiveTimeout == 15)
+        #expect(VerificationOptions(timeout: .infinity).effectiveTimeout == 15)
+        #expect(VerificationOptions(timeout: -3).effectiveTimeout == 0)
+        #expect(VerificationOptions(timeout: 1e9).effectiveTimeout == 3600)
+    }
+
+    @Test("base64url: unpadded output, padded or unpadded input")
+    func base64url() {
+        let bytes = Data([0xFB, 0xFF, 0xBF, 0x00, 0x01])
+        let encoded = Base64URL.encode(bytes)
+        #expect(encoded == "-_-_AAE")
+        #expect(Base64URL.decode(encoded) == bytes)
+        #expect(Base64URL.decode("-_-_AAE=") == bytes)
+        #expect(Base64URL.decode("a") == nil)
+        #expect(Base64URL.decode("") == Data())
+    }
+
+    final class MemoryInstallIdStorage: InstallIdStorage, @unchecked Sendable {
+        let value: Locked<String?>
+        let writes = Locked(0)
+        init(_ value: String? = nil) { self.value = Locked(value) }
+        func read() -> String? { value.snapshot }
+        func write(_ installId: String) {
+            writes.withLock { $0 += 1 }
+            value.withLock { $0 = installId }
+        }
+    }
+
+    @Test("Install ID: random lowercase UUID created once, then reused; garbage is replaced")
+    func installId() {
+        let storage = MemoryInstallIdStorage()
+        let first = InstallIdentity.loadOrCreate(storage)
+        #expect(UUID(uuidString: first) != nil)
+        #expect(first == first.lowercased())
+        #expect(InstallIdentity.loadOrCreate(storage) == first)
+        #expect(storage.writes.snapshot == 1)
+
+        let upper = MemoryInstallIdStorage("4F9C2B8E-3A51-4D0E-9A57-2F1B0C7D5E61")
+        #expect(InstallIdentity.loadOrCreate(upper) == "4f9c2b8e-3a51-4d0e-9a57-2f1b0c7d5e61")
+
+        let garbage = MemoryInstallIdStorage("not-a-uuid")
+        #expect(InstallIdentity.loadOrCreate(garbage) != "not-a-uuid")
+        #expect(garbage.writes.snapshot == 1)
+    }
+
+    @Test("Install ID file storage: persists across instances, and its directory is excluded from backup")
+    func fileInstallIdStorage() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("geoverify-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let first = InstallIdentity.loadOrCreate(FileInstallIdStorage(directory: directory))
+        #expect(InstallIdentity.loadOrCreate(FileInstallIdStorage(directory: directory)) == first)
+        let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
+
+    @Test("Device info: OS version format and model identifier")
+    func deviceInfo() {
+        let info = SystemDeviceInfoProvider().deviceInfo()
+        #expect(info.osVersion.split(separator: ".").count >= 2)
+        #expect(info.model?.isEmpty == false)
+        #expect(abs(SystemDeviceInfoProvider().utcOffsetMinutes(at: Date()) ?? 0) <= 840)
+    }
+}
+
+@Suite("Result mapping (protocol §7, §8)")
+struct ResultMapperTests {
+    private func response(_ decision: String, reasons: [String] = [], location: Bool = true) throws -> VerificationResponseBody {
+        let locationJSON = location
+            ? #"{"latitude":21.028511,"longitude":105.854165,"horizontal_accuracy_m":8.0,"timestamp_ms":1795700002100}"#
+            : "null"
+        let reasonsJSON = String(decoding: try JSONSerialization.data(withJSONObject: reasons), as: UTF8.self)
+        let json = """
+        {"verification_id":"ver_1","challenge_id":"chl_1","decision":"\(decision)","reasons":\(reasonsJSON),
+         "assurance":"attested","location":\(locationJSON),"evaluated_at_ms":1,"decision_token":"tok.en.sig"}
+        """
+        return try JSONDecoder().decode(VerificationResponseBody.self, from: Data(json.utf8))
+    }
+
+    private let receipt = VerificationReceipt(verificationId: "ver_1", decisionToken: "tok.en.sig")
+
+    @Test("VERIFIED → verified with location and receipt")
+    func verified() throws {
+        guard case .verified(let location) = ResultMapper.map(try response("VERIFIED")) else {
+            Issue.record("expected verified")
+            return
+        }
+        #expect(location.latitude == 21.028511)
+        #expect(location.longitude == 105.854165)
+        #expect(location.horizontalAccuracy == 8)
+        #expect(location.timestamp == Date(epochMilliseconds: 1_795_700_002_100))
+        #expect(location.receipt == receipt)
+    }
+
+    @Test("SUSPICIOUS keeps server order and unknown codes")
+    func suspicious() throws {
+        let result = ResultMapper.map(try response("SUSPICIOUS", reasons: ["NEW_CODE_2030", "ANONYMIZING_NETWORK"]))
+        guard case .suspicious(let suspicious) = result else {
+            Issue.record("expected suspicious")
+            return
+        }
+        #expect(suspicious.reasons.map(\.code) == ["NEW_CODE_2030", "ANONYMIZING_NETWORK"])
+        #expect(suspicious.reasons[1] == .anonymizingNetwork)
+        #expect(suspicious.location?.horizontalAccuracy == 8)
+        #expect(result.receipt == receipt)
+    }
+
+    @Test("REJECTED: primary reason is the first")
+    func rejected() throws {
+        guard case .rejected(let rejected) = ResultMapper.map(try response("REJECTED", reasons: ["LOCATION_SIMULATED", "DEVICE_INTEGRITY_COMPROMISED"])) else {
+            Issue.record("expected rejected")
+            return
+        }
+        #expect(rejected.reason == .locationSimulated)
+        #expect(rejected.reasons == [.locationSimulated, .deviceIntegrityCompromised])
+        #expect(rejected.receipt == receipt)
+    }
+
+    @Test("UNABLE_TO_VERIFY from the server carries a receipt")
+    func unable() throws {
+        let unable = try #require(ResultMapper.map(try response("UNABLE_TO_VERIFY", reasons: ["PRECISE_LOCATION_REQUIRED"], location: false)).unable)
+        #expect(unable.reason == .preciseLocationRequired)
+        #expect(unable.receipt == receipt)
+    }
+
+    @Test("Unknown decision → unableToVerify(INTERNAL_ERROR) with receipt")
+    func unknownDecision() throws {
+        let unable = try #require(ResultMapper.map(try response("PENDING_REVIEW", reasons: ["X"])).unable)
+        #expect(unable.reason == .internalError)
+        #expect(unable.reasons == [.internalError])
+        #expect(unable.receipt == receipt)
+    }
+
+    @Test("VERIFIED without a location cannot be represented → INTERNAL_ERROR with receipt")
+    func verifiedWithoutLocation() throws {
+        let unable = try #require(ResultMapper.map(try response("VERIFIED", location: false)).unable)
+        #expect(unable.reason == .internalError)
+        #expect(unable.receipt == receipt)
+    }
+
+    @Test("REJECTED without reasons gets INTERNAL_ERROR as its primary reason")
+    func rejectedWithoutReasons() throws {
+        guard case .rejected(let rejected) = ResultMapper.map(try response("REJECTED")) else {
+            Issue.record("expected rejected")
+            return
+        }
+        #expect(rejected.reason == .internalError)
+    }
+
+    @Test("Reason constants cover every protocol §8 code")
+    func reasonConstants() {
+        let codes: [VerificationReason] = [
+            .locationSimulated, .locationInconsistent, .impossibleTravel, .networkLocationMismatch, .anonymizingNetwork,
+            .deviceIntegrityCompromised, .appIntegrityFailed, .clockInconsistent, .sensorInconsistent, .challengeInvalid,
+            .challengeExpired, .replayDetected, .malformedEvidence, .attestationUnavailable, .locationUnavailable,
+            .locationPermissionDenied, .locationServicesDisabled, .preciseLocationRequired, .locationAccuracyInsufficient,
+            .locationStale, .sdkNotInitialized, .configurationInvalid, .networkUnavailable, .timeout, .serviceUnavailable,
+            .rateLimited, .cancelled, .internalError,
+        ]
+        #expect(Set(codes.map(\.code)).count == 28)
+        #expect(codes.allSatisfy { $0.code == $0.code.uppercased() })
+        #expect(VerificationReason(code: "LOCATION_STALE") == .locationStale)
+        #expect(VerificationReason.timeout.description == "TIMEOUT")
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000007",
+  "platform": "ios",
+  "sdk": { "name": "geoverify-ios", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "4f9c2b8e-3a51-4d0e-9a57-2f1b0c7d5e61", "os_name": "iOS", "os_version": "18.1", "model": "iPhone15,2", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700002500,
+  "collection_duration_ms": 900,
+  "location": {
+    "status": "collected",
+    "permission": "approximate",
+    "fixes": [
+      { "latitude": 21.03, "longitude": 105.85, "horizontal_accuracy_m": 3000.0, "altitude_m": null, "vertical_accuracy_m": null, "speed_mps": null, "speed_accuracy_mps": null, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002000, "age_ms": 500, "provider": "core_location", "simulated": false, "from_accessory": false }
+    ],
+    "local_anomalies": []
+  },
+  "integrity": { "status": "collected", "indicators": [] },
+  "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": null },
+  "motion": { "status": "not_requested" }
+}

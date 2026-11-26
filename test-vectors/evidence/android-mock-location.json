@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000003",
+  "platform": "android",
+  "sdk": { "name": "geoverify-android", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "9a1c5e77-2d3b-4f60-8e19-c4b2a7d0f5e8", "os_name": "Android", "os_version": "14", "model": "SM-A546E", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700002500,
+  "collection_duration_ms": 1200,
+  "location": {
+    "status": "collected",
+    "permission": "precise",
+    "fixes": [
+      { "latitude": 10.776889, "longitude": 106.700806, "horizontal_accuracy_m": 3.0, "altitude_m": null, "vertical_accuracy_m": null, "speed_mps": 0.0, "speed_accuracy_mps": null, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002000, "age_ms": 500, "provider": "gps", "simulated": true, "from_accessory": null }
+    ],
+    "local_anomalies": []
+  },
+  "integrity": { "status": "collected", "indicators": [] },
+  "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": "vn" },
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.81, "accel_magnitude_stddev": 0.05, "gyro_magnitude_mean": 0.01, "gyro_magnitude_stddev": 0.004 }
+}

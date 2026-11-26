@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000001",
+  "platform": "ios",
+  "sdk": { "name": "geoverify-ios", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "4f9c2b8e-3a51-4d0e-9a57-2f1b0c7d5e61", "os_name": "iOS", "os_version": "18.1", "model": "iPhone15,2", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700002500,
+  "collection_duration_ms": 1830,
+  "location": {
+    "status": "collected",
+    "permission": "precise",
+    "fixes": [
+      { "latitude": 21.028472, "longitude": 105.854121, "horizontal_accuracy_m": 14.0, "altitude_m": 13.8, "vertical_accuracy_m": 4.0, "speed_mps": 0.0, "speed_accuracy_mps": 0.6, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700001100, "age_ms": 1400, "provider": "core_location", "simulated": false, "from_accessory": false },
+      { "latitude": 21.028511, "longitude": 105.854165, "horizontal_accuracy_m": 8.0, "altitude_m": 14.2, "vertical_accuracy_m": 3.0, "speed_mps": 0.0, "speed_accuracy_mps": 0.4, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002100, "age_ms": 400, "provider": "core_location", "simulated": false, "from_accessory": false }
+    ],
+    "local_anomalies": []
+  },
+  "integrity": { "status": "collected", "indicators": [] },
+  "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": null },
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.807, "accel_magnitude_stddev": 0.021, "gyro_magnitude_mean": 0.004, "gyro_magnitude_stddev": 0.002 }
+}

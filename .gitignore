@@ -1,0 +1,7 @@
+.DS_Store
+*.log
+secrets/
+
+# Xcode build output (xcodebuild without -derivedDataPath)
+/Build/
+DerivedData/

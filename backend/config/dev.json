@@ -1,0 +1,30 @@
+{
+  "_comment": "Local development only. pk_/sk_ keys here are throwaway test credentials (the sk_ value is stored as a SHA-256 hash: sk_test_localdev_only). Never reuse them, and never put real secrets in this file.",
+  "server": { "host": "127.0.0.1", "port": 8080, "trustedProxies": [], "maxBodyBytes": 65536, "metricsEnabled": true },
+  "challengeTtlMs": 120000,
+  "decisionTokenTtlSeconds": 600,
+  "retention": { "historyMs": 86400000, "verificationRecordsMs": 86400000 },
+  "rateLimits": { "challengesPerMinutePerIp": 60, "challengesPerMinutePerClientKey": 600, "verificationsPerMinutePerIp": 60 },
+  "ipIntel": {
+    "provider": "static",
+    "ranges": [
+      { "cidr": "127.0.0.1/32", "country": "VN", "latitude": 21.03, "longitude": 105.85, "accuracyRadiusKm": 50, "anonymizer": null },
+      { "cidr": "::1/128", "country": "VN", "latitude": 21.03, "longitude": 105.85, "accuracyRadiusKm": 50, "anonymizer": null },
+      { "cidr": "203.0.113.0/24", "country": "SG", "latitude": 1.29, "longitude": 103.85, "accuracyRadiusKm": 20, "anonymizer": "vpn" }
+    ]
+  },
+  "tenants": [
+    {
+      "id": "demo",
+      "name": "Local demo tenant",
+      "clientKeys": ["pk_test_localdev"],
+      "secretKeySha256": ["ffbc34ffc7ebb254f4779b4f38bdbb713fd24615aeba3728eaf827c40ac411d7"],
+      "minimumLevel": "standard",
+      "apps": [
+        { "platform": "ios", "appId": "com.example.geoapp", "apple": { "teamId": "ABCDE12345", "environment": "development" } },
+        { "platform": "android", "appId": "com.example.geoapp", "android": { "certificateSha256Digests": [] } }
+      ],
+      "policyOverrides": {}
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+import { randomBytes } from 'node:crypto';
+import type { Tenant } from '../config.ts';
+import { HttpError } from '../http/errors.ts';
+import type { Level, Platform } from '../protocol/reasons.ts';
+import { maxLevel, resolvePolicy, type LevelPolicy } from '../risk/policy.ts';
+import { b64url } from '../util/base64url.ts';
+import type { Clock } from '../util/clock.ts';
+import { randomId } from '../util/ids.ts';
+import { isObject } from '../util/json.ts';
+import type { ChallengePurpose, ChallengeStore } from './store.ts';
+
+const INSTALL_ID = /^[0-9a-fA-F-]{36}$/;
+const NONCE_BYTES = 32;
+
+export interface ChallengeResponse {
+  challenge_id: string;
+  nonce: string;
+  issued_at_ms: number;
+  expires_at_ms: number;
+  policy: {
+    verification_level: Level;
+    attestation: LevelPolicy['attestation'];
+    location: { desired_accuracy_m: number; timeout_ms: number; max_fix_age_ms: number; max_fixes: number };
+    motion: { enabled: boolean; window_ms: number; sample_rate_hz: number };
+    network: { enabled: boolean };
+    integrity_checks: { enabled: boolean };
+  };
+}
+
+/** Issues short-lived, single-use challenges with a 256-bit CSPRNG nonce (docs/protocol.md §4). */
+export class ChallengeService {
+  readonly #store: ChallengeStore;
+  readonly #clock: Clock;
+  readonly #ttlMs: number;
+
+  constructor(deps: { store: ChallengeStore; clock: Clock; ttlMs: number }) {
+    this.#store = deps.store;
+    this.#clock = deps.clock;
+    this.#ttlMs = deps.ttlMs;
+  }
+
+  async issue(tenant: Tenant, body: unknown): Promise<ChallengeResponse> {
+    if (!isObject(body)) throw new HttpError(400, 'invalid_request', 'body must be a JSON object');
+    const purpose = body['purpose'] ?? 'verification';
+    const platform = body['platform'];
+    const appId = body['app_id'];
+    const installId = body['install_id'];
+    const requested = body['verification_level'] ?? 'standard';
+    if (purpose !== 'verification' && purpose !== 'app_attest_registration') throw new HttpError(400, 'invalid_request', 'purpose is invalid');
+    if (platform !== 'ios' && platform !== 'android') throw new HttpError(400, 'invalid_request', 'platform must be ios or android');
+    if (typeof appId !== 'string' || appId.length === 0 || appId.length > 255) throw new HttpError(400, 'invalid_request', 'app_id is required');
+    if (typeof installId !== 'string' || !INSTALL_ID.test(installId)) throw new HttpError(400, 'invalid_request', 'install_id must be a UUID');
+    if (requested !== 'standard' && requested !== 'high') throw new HttpError(400, 'invalid_request', 'verification_level must be standard or high');
+    if (purpose === 'app_attest_registration' && platform !== 'ios') throw new HttpError(400, 'invalid_request', 'app_attest_registration is iOS only');
+    if (!tenant.apps.some((a) => a.platform === platform && a.appId === appId)) throw new HttpError(403, 'app_not_allowed', 'app is not registered for this client key');
+
+    const level = maxLevel(requested, tenant.minimumLevel);
+    const policy = resolvePolicy(level, tenant.policyOverrides);
+    const now = this.#clock.nowMs();
+    const record = {
+      id: randomId('chl'),
+      nonce: randomBytes(NONCE_BYTES),
+      tenantId: tenant.id,
+      platform: platform as Platform,
+      appId,
+      installId: installId.toLowerCase(),
+      purpose: purpose as ChallengePurpose,
+      level,
+      issuedAtMs: now,
+      expiresAtMs: now + this.#ttlMs,
+    };
+    await this.#store.put(record);
+    const c = policy.collection;
+    return {
+      challenge_id: record.id,
+      nonce: b64url(record.nonce),
+      issued_at_ms: record.issuedAtMs,
+      expires_at_ms: record.expiresAtMs,
+      policy: {
+        verification_level: level,
+        attestation: policy.attestation,
+        location: { desired_accuracy_m: c.desiredAccuracyM, timeout_ms: c.timeoutMs, max_fix_age_ms: c.maxFixAgeMs, max_fixes: c.maxFixes },
+        motion: { enabled: c.motionEnabled, window_ms: c.motionWindowMs, sample_rate_hz: c.motionSampleRateHz },
+        network: { enabled: c.networkEnabled },
+        integrity_checks: { enabled: c.integrityChecksEnabled },
+      },
+    };
+  }
+}

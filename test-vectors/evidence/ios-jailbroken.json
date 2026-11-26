@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000004",
+  "platform": "ios",
+  "sdk": { "name": "geoverify-ios", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "c3e8a1f2-6b4d-4e9a-a7c5-1d2f3e4a5b6c", "os_name": "iOS", "os_version": "16.5", "model": "iPhone12,1", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700002500,
+  "collection_duration_ms": 1500,
+  "location": {
+    "status": "collected",
+    "permission": "precise",
+    "fixes": [
+      { "latitude": 21.030100, "longitude": 105.847600, "horizontal_accuracy_m": 10.0, "altitude_m": 11.0, "vertical_accuracy_m": 4.0, "speed_mps": 0.0, "speed_accuracy_mps": 0.5, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002000, "age_ms": 500, "provider": "core_location", "simulated": false, "from_accessory": false }
+    ],
+    "local_anomalies": []
+  },
+  "integrity": { "status": "collected", "indicators": ["jailbreak.suspicious_files", "jailbreak.injected_library"] },
+  "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": null },
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.80, "accel_magnitude_stddev": 0.03, "gyro_magnitude_mean": 0.005, "gyro_magnitude_stddev": 0.002 }
+}

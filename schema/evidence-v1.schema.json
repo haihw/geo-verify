@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geoverify.example/schema/evidence-v1.schema.json",
+  "title": "GeoVerify evidence document, schema 1.x",
+  "description": "Evidence an SDK collects for one verification. See docs/protocol.md section 6. Receivers ignore unknown properties, so additionalProperties is left open for forward compatibility within major version 1.",
+  "type": "object",
+  "required": ["schema_version", "challenge_id", "platform", "sdk", "app", "device", "collected_at_ms", "location"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "challenge_id": { "type": "string", "pattern": "^chl_[A-Za-z0-9_-]{16,64}$" },
+    "platform": { "enum": ["ios", "android"] },
+    "sdk": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 64 },
+        "version": { "type": "string", "maxLength": 32 }
+      }
+    },
+    "app": {
+      "type": "object",
+      "required": ["app_id"],
+      "properties": {
+        "app_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "app_version": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["install_id", "os_name", "os_version"],
+      "properties": {
+        "install_id": { "type": "string", "pattern": "^[0-9a-fA-F-]{36}$" },
+        "os_name": { "type": "string", "maxLength": 32 },
+        "os_version": { "type": "string", "maxLength": 32 },
+        "model": { "type": ["string", "null"], "maxLength": 64 },
+        "utc_offset_minutes": { "type": ["integer", "null"], "minimum": -840, "maximum": 840 }
+      }
+    },
+    "collected_at_ms": { "type": "integer", "minimum": 0 },
+    "collection_duration_ms": { "type": ["integer", "null"], "minimum": 0, "maximum": 600000 },
+    "location": { "$ref": "#/$defs/location" },
+    "integrity": { "$ref": "#/$defs/integrity" },
+    "network": { "$ref": "#/$defs/network" },
+    "motion": { "$ref": "#/$defs/motion" }
+  },
+  "$defs": {
+    "status": { "enum": ["collected", "unavailable", "not_requested"] },
+    "reason": {
+      "type": ["string", "null"],
+      "enum": ["permission_denied", "services_disabled", "timeout", "unsupported", "restricted", "error", null]
+    },
+    "nullableNumber": { "type": ["number", "null"] },
+    "location": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "permission": { "enum": ["precise", "approximate", "denied", "not_determined", "restricted", "unknown"] },
+        "fixes": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/fix" } },
+        "local_anomalies": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "pattern": "^[a-z_]{1,48}$" }
+        }
+      },
+      "if": { "properties": { "status": { "const": "collected" } } },
+      "then": { "required": ["fixes"], "properties": { "fixes": { "minItems": 1 } } }
+    },
+    "fix": {
+      "type": "object",
+      "required": ["latitude", "longitude", "horizontal_accuracy_m", "timestamp_ms"],
+      "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "horizontal_accuracy_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 },
+        "altitude_m": { "type": ["number", "null"], "minimum": -12000, "maximum": 100000 },
+        "vertical_accuracy_m": { "type": ["number", "null"], "minimum": 0, "maximum": 100000 },
+        "speed_mps": { "type": ["number", "null"], "minimum": 0, "maximum": 2000 },
+        "speed_accuracy_mps": { "type": ["number", "null"], "minimum": 0, "maximum": 2000 },
+        "course_deg": { "type": ["number", "null"], "minimum": 0, "exclusiveMaximum": 360 },
+        "course_accuracy_deg": { "type": ["number", "null"], "minimum": 0, "maximum": 360 },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "age_ms": { "type": ["integer", "null"], "minimum": -86400000, "maximum": 86400000 },
+        "provider": { "enum": ["core_location", "fused", "gps", "network", "passive", "unknown"] },
+        "simulated": { "type": ["boolean", "null"] },
+        "from_accessory": { "type": ["boolean", "null"] }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "indicators": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "pattern": "^(root|jailbreak|emulator|hooking|debugger|tamper)\\.[a-z0-9_]{1,48}$" }
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "connection_type": { "enum": ["wifi", "cellular", "ethernet", "none", "other", "unknown"] },
+        "vpn_active": { "type": ["boolean", "null"] },
+        "proxy_configured": { "type": ["boolean", "null"] },
+        "carrier_country_iso": { "type": ["string", "null"], "pattern": "^[a-z]{2}$" }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "window_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "sample_count": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "accel_magnitude_mean": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 },
+        "accel_magnitude_stddev": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 },
+        "gyro_magnitude_mean": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 },
+        "gyro_magnitude_stddev": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 }
+      }
+    }
+  }
+}

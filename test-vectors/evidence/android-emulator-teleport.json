@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "challenge_id": "chl_TESTVECTOR000000000006",
+  "platform": "android",
+  "sdk": { "name": "geoverify-android", "version": "0.1.0" },
+  "app": { "app_id": "com.example.geoapp", "app_version": "1.0 (1)" },
+  "device": { "install_id": "5e2d7c1a-9b8f-4a3e-b6d5-0c9e8f7a6b5d", "os_name": "Android", "os_version": "15", "model": "sdk_gphone64_arm64", "utc_offset_minutes": 420 },
+  "collected_at_ms": 1795700012500,
+  "collection_duration_ms": 11000,
+  "location": {
+    "status": "collected",
+    "permission": "precise",
+    "fixes": [
+      { "latitude": 21.028511, "longitude": 105.854165, "horizontal_accuracy_m": 5.0, "altitude_m": 0.0, "vertical_accuracy_m": 0.5, "speed_mps": 0.0, "speed_accuracy_mps": 0.0, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700002000, "age_ms": 10500, "provider": "gps", "simulated": false, "from_accessory": null },
+      { "latitude": 1.352083, "longitude": 103.819839, "horizontal_accuracy_m": 5.0, "altitude_m": 0.0, "vertical_accuracy_m": 0.5, "speed_mps": 0.0, "speed_accuracy_mps": 0.0, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700007000, "age_ms": 5500, "provider": "gps", "simulated": false, "from_accessory": null },
+      { "latitude": 21.028511, "longitude": 105.854165, "horizontal_accuracy_m": 5.0, "altitude_m": 0.0, "vertical_accuracy_m": 0.5, "speed_mps": 0.0, "speed_accuracy_mps": 0.0, "course_deg": null, "course_accuracy_deg": null, "timestamp_ms": 1795700012000, "age_ms": 500, "provider": "gps", "simulated": false, "from_accessory": null }
+    ],
+    "local_anomalies": ["fix_jump"]
+  },
+  "integrity": { "status": "collected", "indicators": ["emulator.build_props"] },
+  "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": null },
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.80665, "accel_magnitude_stddev": 0.0, "gyro_magnitude_mean": 0.0, "gyro_magnitude_stddev": 0.0 }
+}
