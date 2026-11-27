@@ -3,6 +3,20 @@ import { Reason } from '../../protocol/reasons.ts';
 import { signal, type Rule } from '../context.ts';
 
 /**
+ * This device (per Apple DeviceCheck, across reinstalls) had a hard-fraud rejection within the
+ * flag's lifetime. Adds risk; the flag is never proof on its own.
+ */
+export const deviceFlagged: Rule = {
+  id: 'history.device_flagged',
+  dimension: 'history',
+  evaluate(ctx) {
+    const flag = ctx.deviceCheck;
+    if (flag?.status !== 'flagged') return null;
+    return signal(this, 'score', 30, Reason.DEVICE_REPUTATION_RISK, flag.lastUpdate ? { since: flag.lastUpdate } : undefined);
+  },
+};
+
+/**
  * Movement since this device's last verified location, timed with server clocks only. Uses the
  * most recent entry: if each hop is plausible the whole path is.
  */

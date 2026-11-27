@@ -12,7 +12,7 @@ internal and may change in any release.
 | Configuration | `struct GeoVerifyConfiguration` | `data class GeoVerifyConfiguration` |
 | Environment | `GeoVerifyConfiguration.Environment`: `.production`, `.sandbox`, `.custom(URL)` | `Environment.PRODUCTION`, `Environment.SANDBOX`, `Environment.Custom(url)` (sealed) |
 | Level | `VerificationLevel`: `.standard`, `.high` | `VerificationLevel.STANDARD`, `.HIGH` |
-| Per-call options | `struct VerificationOptions(timeout: TimeInterval = 15)` | `data class VerificationOptions(timeoutMillis: Long = 15_000)` |
+| Per-call options | `struct VerificationOptions(timeout: TimeInterval = 15, context: String? = nil, subject: String? = nil)` | `data class VerificationOptions(timeoutMillis: Long = 15_000, context: String? = null, subject: String? = null)` |
 | Result | `enum VerificationResult` | `sealed class VerificationResult` |
 | Reason | `struct VerificationReason` (open set, raw `code`) | `class VerificationReason(code)` (open set) |
 | Receipt | `struct VerificationReceipt(verificationId, decisionToken)` | `data class VerificationReceipt(verificationId, decisionToken)` |
@@ -78,6 +78,35 @@ Cancellation semantics:
 | Callback / completion (both) | Callback runs once with `UnableToVerify(CANCELLED)` |
 
 The SDK never throws for an expected failure: every outcome is a `VerificationResult`.
+
+### Binding the verification to the signed-in user
+
+`context` and `subject` tie the decision token to the customer's session and account
+(docs/threat-model.md T3). Get both from your backend before each verification:
+
+- `context`: a fresh one-time value for this session and action. The token echoes it as `ctx`;
+  your backend accepts the token only if `ctx` equals the value it issued, then marks it used.
+- `subject`: a stable, opaque account handle such as `base64url(HMAC-SHA256(key, user_id))`,
+  never a raw user ID, email or phone number. Echoed as `subj`; the backend also keeps
+  history and attestation state per subject, so rotating the install ID does not reset them.
+
+```swift
+let binding = try await myBackend.startLocationCheck()
+let result = await GeoVerify.verifyLocation(
+    options: VerificationOptions(timeout: 15, context: binding.context, subject: binding.subject))
+```
+
+```kotlin
+val binding = myBackend.startLocationCheck()
+val result = GeoVerify.verifyLocation(
+    VerificationOptions(timeoutMillis = 15_000, context = binding.context, subject = binding.subject))
+```
+
+Each value must match `[A-Za-z0-9._~:-]{1,128}`; otherwise the result is
+`UnableToVerify(CONFIGURATION_INVALID)` and no request is made. A tenant configured with
+`requireContext` refuses verifications without a context, which the SDK also reports as
+`CONFIGURATION_INVALID`. Neither value changes the decision shown on the device, which stays
+display-only: your backend checks the token.
 
 ## Results
 

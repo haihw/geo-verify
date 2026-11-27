@@ -48,15 +48,55 @@ Wire formats: [protocol.md](protocol.md).
 | `server.tls.certPath`, `keyPath` | Serve HTTPS directly. Otherwise terminate TLS at a proxy |
 | `server.trustedProxies` | Exact proxy IPs whose `X-Forwarded-For` is honoured |
 | `server.maxBodyBytes` | Request body limit (default 64 KiB) |
+| `server.maxConnections` | Concurrent connection cap (default 10 000) |
 | `challengeTtlMs` | Challenge lifetime (default 120 s, allowed 10 s – 10 min) |
 | `decisionTokenTtlSeconds` | Token `exp` (default 600) |
 | `signingKeyPath` | Ed25519 private key PEM. **Required in production**: without it a random key is generated per process |
 | `appleAppAttestRootCaPath` | Apple App Attestation Root CA PEM. Without it, App Attest registration returns 503 and iOS requests are unattested |
+| `appleRootCaG3Path` | Apple Root CA - G3 (PEM or DER), which signs App Attest receipts. Without it, the App Attest risk metric is not collected (a startup warning says so) |
 | `playIntegrityServiceAccountPath` | Google service-account JSON with Play Integrity access. Without it, Android requests are unattested |
 | `retention.historyMs`, `retention.verificationRecordsMs` | Retention (default 24 h each) |
-| `rateLimits.*` | Per-IP and per-tenant token buckets (per minute) |
+| `retention.attestedSubjectsMs` | How long an install or account that attested is remembered for the downgrade rule (default 90 days) |
+| `rateLimits.challengesPerMinutePerIp`, `verificationsPerMinutePerIp` | Per IPv4 address or IPv6 /64 (defaults 30 / 30) |
+| `rateLimits.challengesPerMinutePerInstall` | Per tenant and install ID (default 10) |
+| `rateLimits.appAttestRegistrationsPerDayPerIp` | App Attest key registrations per IP or /64 per day (default 50). Caps key minting by device farms; raise it if many of your users share a carrier-grade NAT address |
+| `rateLimits.challengesPerMinutePerClientKey` | Tenant-wide valve, shared by all of a tenant's users, so an attacker can exhaust it and lock everyone out. `0` (default) is off; if you set it, set it high and alert on the `tenant_challenge_valve_tripped` log |
 | `ipIntel` | `{ "provider": "none" }` or a static CIDR table. Plug a commercial provider in via `IpIntelProvider` |
-| `tenants[]` | `id`, `clientKeys` (`pk_…`), `secretKeySha256` (from `npm run hash-key -- sk_…`), `minimumLevel`, `apps[]` (platform, appId, Apple `teamId` + `environment`, Android signing-cert digests), `policyOverrides` |
+| `tenants[]` | `id`, `clientKeys` (`pk_…`), `secretKeySha256` (from `npm run hash-key -- sk_…`), `minimumLevel`, `requireContext`, `apps[]` (platform, appId, Apple `teamId` + `environment`, Android signing-cert digests, optional `minimumLevel`), `policyOverrides` |
+| `tenants[].minimumLevel`, `apps[].minimumLevel` | The client can raise the level, never lower it below these. Pin valuable apps to `high` here rather than trusting the app's configuration |
+| `tenants[].requireContext` | Refuse verification challenges without a `context` from your backend (`400 context_required`), so every token is bound to one of your sessions |
+| `tenants[].policyOverrides` | Per level, any policy field ([risk-engine.md](risk-engine.md#policies)), e.g. `{ "standard": { "unattested": "allow" } }` for simulators and development tenants. `config/dev.json` sets exactly that |
+
+### Apple device reputation (iOS, optional)
+
+Two Apple signals feed the `DEVICE_REPUTATION_RISK` reason ([risk-engine.md](risk-engine.md)). Both need
+a key from the Apple developer account with **DeviceCheck** enabled (Certificates, Identifiers & Profiles →
+Keys; download the `.p8` once), set per iOS app:
+
+```json
+{
+  "platform": "ios",
+  "appId": "com.example.geoapp",
+  "apple": {
+    "teamId": "ABCDE12345",
+    "environment": "production",
+    "deviceCheckKey": { "keyId": "KEY1234567", "privateKeyPath": "../secrets/AuthKey_KEY1234567.p8" },
+    "deviceCheckFlag": { "bit": 0, "expireAfterMonths": 6 }
+  }
+}
+```
+
+- **App Attest risk metric**: `deviceCheckKey` plus the top-level `appleRootCaG3Path`. The backend keeps each
+  key's receipt and, after a valid assertion, exchanges it in the background (at most daily) with
+  `data[-development].appattest.apple.com`. Refreshed receipts are verified before the metric is stored.
+- **DeviceCheck flag** (opt-in, `deviceCheckFlag`): the challenge policy asks the iOS SDK for a DeviceCheck
+  token; the backend reads the configured bit on each verification (1.5 s budget, in parallel with
+  attestation) and sets it after a hard-fraud rejection with a valid App Attest assertion (`flagOnRules`,
+  default `location.simulated`, `integrity.hooking`, `integrity.tamper`). **The two bits belong to the whole
+  developer team** and are shared by all its apps: pick a bit no other system of yours uses. Apple keeps them
+  until you change them; the backend ignores a flag older than `expireAfterMonths` but never clears one.
+- `environment` selects Apple's development or production hosts for both APIs, as for App Attest.
+- Paths are relative to the config file. A missing or non-EC key fails at startup.
 
 Create a signing key:
 
@@ -66,14 +106,27 @@ openssl genpkey -algorithm ed25519 -out secrets/decision-signing.pem
 
 ## Production checklist
 
+With `NODE_ENV=production` the backend runs a preflight (`src/security/preflight.ts`) and
+**refuses to start** without `signingKeyPath`, without TLS (`server.tls` or a proxy in
+`trustedProxies`), with `/metrics` on the public listener, with the static IP table, with
+`pk_test_` client keys, with an iOS app on the App Attest `development` environment, or with an
+Android app that accepts any signing certificate. It logs warnings for the rest: no IP
+intelligence, App Attest or Play Integrity not configured, tenants that allow unattested results
+or do not require a context, and in-memory stores.
+
 - [ ] TLS everywhere (`server.tls` or a TLS proxy in `trustedProxies`).
 - [ ] `signingKeyPath` set; key stored in a secret manager; rotation plan (publish the new key in JWKS before switching).
 - [ ] `appleAppAttestRootCaPath` → Apple's App Attestation Root CA, downloaded from Apple's certificate authority page and checked against its published fingerprint.
 - [ ] Apple `environment: "production"` for App Store / TestFlight builds.
+- [ ] If you use Apple device reputation: `deviceCheckKey` from a secret manager, `appleRootCaG3Path` →
+      Apple Root CA - G3 (checked against Apple's published fingerprint), a DeviceCheck bit no other system
+      of your team uses, and a durable App Attest key store (receipts and metrics live there).
 - [ ] `playIntegrityServiceAccountPath` set; Play Integrity enabled in Play Console; `certificateSha256Digests` set to your release signing cert.
 - [ ] Replace the in-memory stores with shared ones (atomic `consume` / `advanceCounter`).
 - [ ] A real IP intelligence provider (geolocation + VPN/proxy/Tor/hosting).
-- [ ] Rate limits sized for real traffic; a shared limiter across instances.
+- [ ] Rate limits sized for real traffic; a shared limiter across instances; edge rate limiting or a WAF in front.
+- [ ] `requireContext` on, and your backend checks `lvl`, `asr`, `ctx` and `subj` in every token ([protocol.md](protocol.md#decision-token)).
+- [ ] No `unattested: "allow"` override unless unattested results are acceptable for that tenant.
 - [ ] `/metrics` reachable only from monitoring.
 - [ ] Calibrate rule weights and thresholds on labelled device data ([risk-engine.md](risk-engine.md)).
 
@@ -83,7 +136,14 @@ openssl genpkey -algorithm ed25519 -out secrets/decision-signing.pem
   decision vectors, challenge expiry, replay and idempotency (including concurrent
   submissions), rate limiting, IP-intel outage, decision-token signing, and the **full App
   Attest attestation + assertion path** under a test root CA built by the tests.
+- Also verified by tests: App Attest receipt verification (CMS signature, chain, BER
+  variants, payload checks) under a self-built "G3" root, the risk-metric refresh scheduling,
+  the DeviceCheck flag rules (anti-griefing, expiry, configured bit), and the Apple API clients
+  (JWT, hosts, headers, status handling) against a fake HTTP layer.
 - **Not verified against real Apple/Google services.** App Attest is implemented from
   Apple's documented format and tested with self-built fixtures; run it against a real
   device before relying on it. The Play Integrity Google API client is tested with a fake
-  HTTP layer only.
+  HTTP layer only. The same holds for Apple's attestation-data and DeviceCheck APIs: Apple's
+  documentation leaves some details open (the exact request body of the attestation-data call,
+  the encoding of receipt field values, the body of "Bit State Not Found"), and the client
+  accepts the plausible variants. Check them against Apple with a real device and key first.

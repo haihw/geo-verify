@@ -10,7 +10,7 @@ const ECDSA_SHA256 = seq(oid('1.2.840.10045.4.3.2'));
 const name = (cn: string) => seq(set(seq(oid('2.5.4.3'), utf8(cn))));
 let serial = 1000;
 
-function certificate(opts: { subject: string; issuer: string; publicKey: KeyObject; signer: KeyObject; ca: boolean; notBefore: Date; notAfter: Date; extensions?: Buffer[] }): Buffer {
+export function certificate(opts: { subject: string; issuer: string; publicKey: KeyObject; signer: KeyObject; ca: boolean; notBefore: Date; notAfter: Date; extensions?: Buffer[] }): Buffer {
   const basicConstraints = seq(oid('2.5.29.19'), bool(true), octets(opts.ca ? seq(bool(true)) : seq()));
   const tbs = seq(
     explicit(0, int(2)), int(serial++), ECDSA_SHA256, name(opts.issuer),
@@ -21,7 +21,7 @@ function certificate(opts: { subject: string; issuer: string; publicKey: KeyObje
   return seq(tbs, ECDSA_SHA256, bitString(sign('sha256', tbs, opts.signer)));
 }
 
-const p256 = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+export const p256 = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
 function point(publicKey: KeyObject): Buffer {
   const jwk = publicKey.export({ format: 'jwk' });
@@ -56,6 +56,8 @@ export function appAttestFixture(opts: { teamId: string; bundleId: string; envir
     rootCa: new X509Certificate(rootDer),
     keyId,
     keyIdBytes,
+    /** The attested (Secure Enclave) key's public half, as an App Attest receipt names it. */
+    devicePublicKey: device.publicKey,
 
     attest(clientDataHash: Buffer, o: AttestOverrides = {}): Buffer {
       const env = o.environment ?? opts.environment;

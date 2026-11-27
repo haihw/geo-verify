@@ -8,6 +8,9 @@ import type { Clock } from '../util/clock.ts';
 import { isObject, type JsonObject } from '../util/json.ts';
 import { verifyAssertion, verifyAttestation } from './apple/app-attest.ts';
 import type { AppAttestKeyStore } from './apple/key-store.ts';
+import type { AttestedStore } from '../history/attested.ts';
+import { installSubject } from '../history/subjects.ts';
+import { initialRefreshAfterMs, type AppAttestRiskMetric } from './apple/risk-metric.ts';
 import { evaluatePlayIntegrity, PlayIntegrityDecodeError, type PlayIntegrityDecoder } from './google/play-integrity.ts';
 import type { AttestationOutcome } from './types.ts';
 
@@ -63,6 +66,10 @@ export interface AttestationDeps {
   playIntegrity: PlayIntegrityDecoder | null;
   /** Max age of a Play Integrity token: the challenge TTL plus slack. */
   maxTokenAgeMs: number;
+  /** null when the App Attest risk metric is not configured. */
+  riskMetric?: AppAttestRiskMetric | null;
+  /** Remembers installs that registered an App Attest key (rule `attestation.downgrade`). */
+  attested?: AttestedStore;
 }
 
 /**
@@ -110,7 +117,12 @@ export class AttestationVerifier {
     if (!(await this.#deps.appAttestKeys.advanceCounter(key.keyId, key.counter, result.counter))) {
       return { status: 'invalid', provider: 'apple_app_attest', detail: 'counter_race' };
     }
-    return { status: 'valid', provider: 'apple_app_attest' };
+    const riskMetric = this.#deps.riskMetric;
+    if (!riskMetric) return { status: 'valid', provider: 'apple_app_attest' };
+    // Scored from the previous refresh; the next one runs in the background.
+    const metric = riskMetric.currentMetric(key);
+    riskMetric.refreshIfDue(key, app);
+    return metric === undefined ? { status: 'valid', provider: 'apple_app_attest' } : { status: 'valid', provider: 'apple_app_attest', riskMetric: metric };
   }
 
   async #playIntegrity(token: string, app: TenantApp, requestHash: Buffer): Promise<AttestationOutcome> {
@@ -173,6 +185,7 @@ export async function registerAppAttestKey(
   const canonicalKeyId = b64url(result.keyIdBytes);
   // Re-registering an existing key would reset its counter and re-open old assertions to replay.
   if (await deps.appAttestKeys.get(canonicalKeyId)) throw new HttpError(409, 'key_already_registered', 'key already registered');
+  const registeredAtMs = deps.clock.nowMs();
   await deps.appAttestKeys.put({
     keyId: canonicalKeyId,
     tenantId: tenant.id,
@@ -180,7 +193,13 @@ export async function registerAppAttestKey(
     installId: challenge.installId,
     publicKeySpkiDer: result.publicKeySpkiDer,
     counter: 0,
-    registeredAtMs: deps.clock.nowMs(),
+    registeredAtMs,
+    // Kept to exchange with Apple for receipts that carry the risk metric (it carries none itself).
+    receipt: result.receipt,
+    riskMetric: null,
+    receiptRefreshAfterMs: initialRefreshAfterMs(result.receipt, registeredAtMs),
   });
+  // From now on this install can attest: an unattested verification from it is a downgrade.
+  await deps.attested?.mark([installSubject(challenge)], registeredAtMs);
   return { key_id: keyId, status: 'registered' };
 }

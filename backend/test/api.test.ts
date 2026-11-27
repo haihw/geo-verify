@@ -4,7 +4,7 @@ import { registrationHash, requestHash } from '../src/protocol/binding.ts';
 import { verifyDecisionToken } from '../src/token/signer.ts';
 import { fromB64url } from '../src/util/base64url.ts';
 import { appAttestFixture } from './helpers/app-attest.ts';
-import { APP_ID, CLIENT_KEY, OTHER_CLIENT_KEY, SECRET_KEY, startTestServer, TEAM_ID } from './helpers/server.ts';
+import { APP_ID, CLIENT_KEY, GAMMA_CLIENT_KEY, HIGH_APP_ID, OTHER_CLIENT_KEY, SECRET_KEY, startTestServer, T0, TEAM_ID } from './helpers/server.ts';
 import { boundSample } from './helpers/vectors.ts';
 
 type Server = Awaited<ReturnType<typeof startTestServer>>;
@@ -379,6 +379,157 @@ describe('Play Integrity end to end', () => {
         return s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: b64, attestation: { provider: 'play_integrity', token: 'x' } });
       })();
       assert.deepEqual(wrongProvider.body.reasons, ['APP_INTEGRITY_FAILED'], 'Play Integrity on an iOS challenge');
+    } finally { await s.close(); }
+  });
+});
+
+/** A verification on `install` (any tenant via `key`), optionally with context/subject and a fix moved elsewhere. */
+async function submitFor(s: Server, install: string, o: { key?: string; fields?: Record<string, unknown>; at?: [number, number]; attestation?: unknown } = {}) {
+  const headers = { 'x-geoverify-client-key': o.key ?? CLIENT_KEY };
+  const ch = await s.challenge({ install_id: install, ...o.fields }, headers);
+  assert.equal(ch.status, 201, JSON.stringify(ch.body));
+  const { b64 } = boundSample('ios-valid.json', ch.body.challenge_id, s.clock.nowMs(), (e) => {
+    e.device.install_id = install;
+    if (o.at) for (const f of e.location.fixes) { f.latitude = o.at[0]; f.longitude = o.at[1]; }
+  });
+  return s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: b64, attestation: o.attestation ?? NONE }, headers);
+}
+
+const claimsOf = (s: Server, token: string) => verifyDecisionToken(token, s.services.signer.jwks(), Math.floor(s.clock.nowMs() / 1000))!;
+const signalsOf = async (s: Server, id: string): Promise<string[]> =>
+  (await s.get(`/v1/verifications/${id}`, { authorization: `Bearer ${SECRET_KEY}` })).body.signals.map((sig: any) => sig.rule);
+
+describe('threat-model fixes (docs/threat-model.md)', () => {
+  let s: Server;
+  before(async () => { s = await startTestServer(); });
+  after(() => s.close());
+
+  test('T1: by default an unattested result is at best SUSPICIOUS', async () => {
+    const res = await submitFor(s, 'a1a1a1a1-0000-4000-8000-000000000001', { key: GAMMA_CLIENT_KEY, fields: { context: 'sess-t1' } });
+    assert.equal(res.body.decision, 'SUSPICIOUS');
+    assert.deepEqual(res.body.reasons, ['ATTESTATION_UNAVAILABLE']);
+    assert.equal(claimsOf(s, res.body.decision_token).asr, 'unattested');
+  });
+
+  test('T2: the effective level is in the response and the token; an app minimum cannot be lowered', async () => {
+    const std = await submitFor(s, 'a1a1a1a1-0000-4000-8000-000000000002');
+    assert.equal(std.body.verification_level, 'standard');
+    assert.equal(claimsOf(s, std.body.decision_token).lvl, 'standard');
+    const beta = await submitFor(s, 'a1a1a1a1-0000-4000-8000-000000000003', { key: OTHER_CLIENT_KEY, fields: { verification_level: 'standard' } });
+    assert.equal(beta.body.verification_level, 'high', 'tenant minimum');
+    assert.equal(claimsOf(s, beta.body.decision_token).lvl, 'high');
+    const pinned = await s.challenge({ app_id: HIGH_APP_ID, verification_level: 'standard', context: 'sess-t2' }, { 'x-geoverify-client-key': GAMMA_CLIENT_KEY });
+    assert.equal(pinned.body.policy.verification_level, 'high', 'app minimum');
+    const unknown = await s.post('/v1/verifications', { challenge_id: 'chl_AAAAAAAAAAAAAAAAAAAAAA', evidence: 'e30', attestation: NONE });
+    assert.equal(unknown.body.verification_level, null);
+    assert.equal(claimsOf(s, unknown.body.decision_token).lvl, null);
+  });
+
+  test('T3: context and subject are validated, echoed as ctx/subj and kept on the record', async () => {
+    const res = await submitFor(s, 'a1a1a1a1-0000-4000-8000-000000000004', { fields: { context: 'sess_9f2c:checkout-1', subject: 'u.HMAC~abc-123' } });
+    assert.equal(res.body.decision, 'VERIFIED');
+    const claims = claimsOf(s, res.body.decision_token);
+    assert.equal(claims.ctx, 'sess_9f2c:checkout-1');
+    assert.equal(claims.subj, 'u.HMAC~abc-123');
+    const record = await s.get(`/v1/verifications/${res.body.verification_id}`, { authorization: `Bearer ${SECRET_KEY}` });
+    assert.equal(record.body.context, 'sess_9f2c:checkout-1');
+    assert.equal(record.body.subject, 'u.HMAC~abc-123');
+    assert.equal('context' in res.body, false, 'the device response does not repeat them');
+
+    const plain = await submitFor(s, 'a1a1a1a1-0000-4000-8000-000000000005');
+    assert.equal(claimsOf(s, plain.body.decision_token).ctx, null);
+    assert.equal(claimsOf(s, plain.body.decision_token).subj, null);
+
+    for (const bad of ['', 'has space', 'x'.repeat(129), 'a/b', 'é', 42, true]) {
+      for (const field of ['context', 'subject']) {
+        const r = await s.challenge({ [field]: bad });
+        assert.equal(r.status, 400, `${field}=${JSON.stringify(bad)}`);
+        assert.equal(r.body.error.code, 'invalid_request');
+      }
+    }
+    assert.equal((await s.challenge({ context: 'x'.repeat(128) })).status, 201);
+    assert.equal((await s.challenge({ purpose: 'app_attest_registration', context: 'sess-1' })).status, 400, 'verification challenges only');
+  });
+
+  test('T3: a tenant that requires a context refuses challenges without one', async () => {
+    const gamma = { 'x-geoverify-client-key': GAMMA_CLIENT_KEY };
+    const missing = await s.challenge({}, gamma);
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.error.code, 'context_required');
+    assert.equal((await s.challenge({ context: 'sess-ok' }, gamma)).status, 201);
+    assert.equal((await s.challenge({ purpose: 'app_attest_registration' }, gamma)).status, 201, 'registration needs none');
+  });
+
+  test('T5: history follows the account across install IDs', async () => {
+    const subject = { subject: 'acct-travel' };
+    const first = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000001', { fields: subject });
+    assert.equal(first.body.decision, 'VERIFIED');
+    s.clock.advance(5000);
+    const rotated = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000002', { fields: subject, at: [1.3521, 103.8198] });
+    assert.ok(rotated.body.reasons.includes('IMPOSSIBLE_TRAVEL'), JSON.stringify(rotated.body.reasons));
+    s.clock.advance(5000);
+    const stranger = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000003', { at: [1.3521, 103.8198] });
+    assert.equal(stranger.body.reasons.includes('IMPOSSIBLE_TRAVEL'), false, 'no account: no shared history');
+  });
+});
+
+describe('threat-model fixes: attestation downgrade (T1)', () => {
+  test('an install or account that attested before is suspicious when it stops attesting', async () => {
+    const fx = appAttestFixture({ teamId: TEAM_ID, bundleId: APP_ID, environment: 'development', now: new Date(T0) });
+    const s = await startTestServer({ overrides: { appleRootCa: fx.rootCa } });
+    const attestedInstall = 'c3c3c3c3-0000-4000-8000-000000000001';
+    try {
+      const reg = await s.challenge({ purpose: 'app_attest_registration', install_id: attestedInstall });
+      const attestation = fx.attest(registrationHash(reg.body.challenge_id, fromB64url(reg.body.nonce)!, fx.keyId));
+      assert.equal((await s.post('/v1/attestations/apple', { challenge_id: reg.body.challenge_id, key_id: fx.keyId, attestation_object: attestation.toString('base64url') })).status, 201);
+
+      // Registered, never verified yet: already counts as an install that can attest.
+      const stripped = await submitFor(s, attestedInstall);
+      assert.equal(stripped.body.decision, 'SUSPICIOUS');
+      assert.deepEqual(stripped.body.reasons, ['ATTESTATION_UNAVAILABLE']);
+      assert.ok((await signalsOf(s, stripped.body.verification_id)).includes('attestation.downgrade'));
+
+      // An attested verification for an account, then the same account from a fresh install without attestation.
+      const ch = await s.challenge({ install_id: attestedInstall, subject: 'acct-dg' });
+      const { bytes, b64 } = boundSample('ios-valid.json', ch.body.challenge_id, s.clock.nowMs(), (e) => { e.device.install_id = attestedInstall; });
+      const assertion = fx.assert(requestHash(ch.body.challenge_id, fromB64url(ch.body.nonce)!, bytes), 1).toString('base64url');
+      const attested = await s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: b64, attestation: { provider: 'apple_app_attest', key_id: fx.keyId, assertion } });
+      assert.equal(attested.body.decision, 'VERIFIED');
+      const otherInstall = await submitFor(s, 'c3c3c3c3-0000-4000-8000-000000000002', { fields: { subject: 'acct-dg' } });
+      assert.equal(otherInstall.body.decision, 'SUSPICIOUS');
+      assert.ok((await signalsOf(s, otherInstall.body.verification_id)).includes('attestation.downgrade'));
+
+      // Neither install nor account ever attested: the tenant allows unattested results.
+      assert.equal((await submitFor(s, 'c3c3c3c3-0000-4000-8000-000000000003', { fields: { subject: 'acct-new' } })).body.decision, 'VERIFIED');
+    } finally { await s.close(); }
+  });
+});
+
+describe('threat-model fixes: limits (T4, T6)', () => {
+  test('per-install challenge limit; no tenant-wide valve unless configured', async () => {
+    const s = await startTestServer({ config: { rateLimits: { challengesPerMinutePerInstall: 2 } } });
+    try {
+      assert.equal(s.services.limits.challengesPerClientKey, null);
+      const install = 'd4d4d4d4-0000-4000-8000-000000000001';
+      assert.equal((await s.challenge({ install_id: install })).status, 201);
+      assert.equal((await s.challenge({ install_id: install.toUpperCase() })).status, 201);
+      const limited = await s.challenge({ install_id: install });
+      assert.equal(limited.status, 429, 'install IDs are case-insensitive');
+      assert.equal((await s.challenge({ install_id: 'd4d4d4d4-0000-4000-8000-000000000002' })).status, 201);
+    } finally { await s.close(); }
+  });
+
+  test('App Attest key registrations are capped per IP per day', async () => {
+    const s = await startTestServer({ config: { rateLimits: { appAttestRegistrationsPerDayPerIp: 2 } } });
+    try {
+      const attempt = () => s.post('/v1/attestations/apple', { challenge_id: 'chl_AAAAAAAAAAAAAAAAAAAAAA', key_id: 'AAAA', attestation_object: 'AAAA' });
+      assert.notEqual((await attempt()).status, 429);
+      assert.notEqual((await attempt()).status, 429);
+      const limited = await attempt();
+      assert.equal(limited.status, 429);
+      assert.ok(Number(limited.headers.get('retry-after')) > 600, 'refills over the day, not the minute');
+      s.clock.advance(24 * 3600_000);
+      assert.notEqual((await attempt()).status, 429);
     } finally { await s.close(); }
   });
 });

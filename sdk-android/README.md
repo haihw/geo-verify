@@ -160,15 +160,50 @@ result.receipt?.let { receipt ->
 ```
 
 On your backend, verify the compact JWS (`alg: EdDSA`) against the JWKS at `GET /v1/keys`, check `aud` (your
-tenant), `exp`, and that `jti` was not seen before; then read `dec`, `rsn`, `asr` and `loc`. Alternatively call
-`GET /v1/verifications/{verificationId}` with your secret key (`sk_…`, which must never be in the app). Only then
-unlock value. `VerificationReceipt.toString()` redacts the token; do not log it yourself.
+tenant), `exp`, that `jti` was not seen before, that `lvl` is the level this action needs (the app picks the
+requested level, so a tampered app can ask for less; or set `minimumLevel` for the app on the backend), that `asr`
+is `attested` for anything valuable and, if you bind verifications to your user (below), `ctx` and `subj`; then
+read `dec`, `rsn` and `loc`. Alternatively call `GET /v1/verifications/{verificationId}` with
+your secret key (`sk_…`, which must never be in the app). Only then unlock value. `VerificationReceipt.toString()` redacts the token; do not log it yourself.
+
+## Binding a verification to your user
+
+On its own, a decision token says that *a* device passed at that place and time, not *whose* session it was
+for: someone who is physically at the location could hand their token to another account. Bind each
+verification to the signed-in user so your backend can refuse such a transplanted token.
+
+Your backend issues, per verification attempt, a one-time `context` (for example 32 random bytes, base64url)
+stored with the user's session, plus the account's `subject`: an opaque, stable handle such as
+`base64url(HMAC-SHA256(serverSecret, userId))`. Never pass a raw user ID, email address or phone number. The app
+hands both to the SDK:
+
+```kotlin
+val binding = myApi.startLocationCheck() // { context, subject } issued by your backend for this session
+val result = GeoVerify.verifyLocation(
+    VerificationOptions(timeoutMillis = 15_000, context = binding.context, subject = binding.subject),
+)
+result.receipt?.let { myApi.confirmLocation(it.verificationId, it.decisionToken) }
+```
+
+The SDK sends them with the challenge request, and the signed decision token carries them as `ctx` and `subj`
+(the backend also keeps account-level history by `subject`). After verifying the token as described above, your
+backend accepts it only if:
+
+- `ctx` equals the one-time value it issued for **this** session and has not been used yet; it then marks the
+  value used;
+- `subj` equals the handle of the signed-in user.
+
+Each value must match `[A-Za-z0-9._~:-]{1,128}`; otherwise the SDK returns `UnableToVerify(CONFIGURATION_INVALID)`
+without contacting the backend. If your tenant requires a context and none is passed, the backend refuses the
+challenge (`context_required`) and the SDK returns `UnableToVerify(CONFIGURATION_INVALID)` as well. Binding does
+not change what the device shows: the on-device decision stays display-only.
 
 ## What the SDK does during a verification
 
 1. Checks permission and the location setting locally.
-2. `POST /v1/challenges` → a single-use challenge (nonce, ~120 s TTL) and the collection **policy** (remote
-   configuration: accuracy, timeouts, which collectors run, whether attestation is required).
+2. `POST /v1/challenges` (with your `context` and `subject`, when set) → a single-use challenge (nonce, ~120 s
+   TTL) and the collection **policy** (remote configuration: accuracy, timeouts, which collectors run, whether
+   attestation is required).
 3. Collects concurrently, only for the duration of this verification:
    - **Location**: Fused Location Provider (or LocationManager GPS + network providers without Google Play
      services), until `max_fixes`, or the newest fix is within `desired_accuracy_m` (≥ 2 fixes, or 1 after 3 s), or
@@ -190,8 +225,9 @@ There is no background collection.
 
 The SDK works on devices without GMS (and on GMS too old for the client libraries): location comes from the
 platform `LocationManager`, and the submission carries `attestation: none / play_services_unavailable`.
-The backend treats this as **unattested** (reduced assurance): at the `STANDARD` level such a device can still be
-verified; at `HIGH` it typically gets `UnableToVerify(ATTESTATION_UNAVAILABLE)`. This is never a fraud verdict.
+The backend treats this as **unattested** (reduced assurance): at the `STANDARD` level such a device is at best
+`Suspicious(ATTESTATION_UNAVAILABLE)`, unless your tenant allows unattested results; at `HIGH` it gets
+`UnableToVerify(ATTESTATION_UNAVAILABLE)`. This is never a fraud verdict.
 Decide per use case whether unattested results are acceptable; the decision token's `asr` claim tells your
 backend which it was.
 

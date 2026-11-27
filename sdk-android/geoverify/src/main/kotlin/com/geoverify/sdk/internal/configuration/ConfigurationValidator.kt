@@ -3,6 +3,7 @@ package com.geoverify.sdk.internal.configuration
 import com.geoverify.sdk.Environment
 import com.geoverify.sdk.GeoVerifyConfiguration
 import com.geoverify.sdk.VerificationLevel
+import com.geoverify.sdk.VerificationOptions
 import java.net.URI
 
 /** A configuration that passed validation, with the base URL resolved. */
@@ -61,4 +62,14 @@ internal object ConfigurationValidator {
 
     /** True when [url] may be requested: HTTPS, or plain HTTP to a loopback host. Checked again per request. */
     fun isAllowedRequestUrl(url: String): Boolean = validateCustomUrl(url) != null
+
+    /** `context` / `subject` of [VerificationOptions] (protocol §4): unreserved URL characters, 1 to 128 of them. */
+    private val BINDING_VALUE = Regex("[A-Za-z0-9._~:-]{1,128}")
+
+    /** True when [options] can be sent: positive timeout, and `context` / `subject` either null or well-formed. */
+    fun isValid(options: VerificationOptions): Boolean =
+        options.timeoutMillis > 0 && isValidBindingValue(options.context) && isValidBindingValue(options.subject)
+
+    /** Null (not sent) or a whole-string match of [BINDING_VALUE]; no trimming, so `"abc\n"` is invalid. */
+    fun isValidBindingValue(value: String?): Boolean = value == null || BINDING_VALUE.matches(value)
 }

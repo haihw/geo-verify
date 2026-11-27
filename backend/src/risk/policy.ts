@@ -34,6 +34,26 @@ export interface LevelPolicy {
   deviceTierBelowMinimum: 'reject' | 'score';
   /** Allow emulator indicators (development tenants only). */
   allowEmulators: boolean;
+  /**
+   * What a missing attestation does under a `preferred` policy (docs/threat-model.md T1).
+   * `suspicious` adds `suspiciousScore`, so an unattested result is at best SUSPICIOUS; `allow`
+   * lets it be VERIFIED with `assurance: unattested` (simulators, development tenants).
+   */
+  unattested: 'allow' | 'suspicious';
+  /**
+   * Root, jailbreak and hooking indicators: weighted risk (default), or a hard reject for tenants
+   * that accept no such device. App Attest does not detect a jailbroken OS, so these client-side
+   * indicators are the only jailbreak signal on iOS (docs/threat-model.md T6). They are hideable
+   * and can misfire, so rejecting on them is opt-in (AGENT.md §18).
+   */
+  compromisedDeviceAction: 'score' | 'reject';
+  /** Play licensing verdict UNLICENSED (not installed from Play) counts against the app. For paid apps. */
+  requirePlayLicense: boolean;
+  /**
+   * App Attest risk metric (keys this app attested on the device in 30 days) above which the device
+   * counts as risky. A normal install creates one; reinstalls and key resets add a few.
+   */
+  appAttestRiskMetricMax: number;
   /** Fastest plausible movement for an ordinary device, m/s (≈ 1220 km/h, above airliner cruise). */
   maxPlausibleSpeedMps: number;
   /** IP geolocation further than this from the fix (beyond the IP accuracy radius) adds risk. */
@@ -59,6 +79,10 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
     minimumDeviceTier: 'device',
     deviceTierBelowMinimum: 'score',
     allowEmulators: false,
+    unattested: 'suspicious',
+    compromisedDeviceAction: 'score',
+    requirePlayLicense: false,
+    appAttestRiskMetricMax: 10,
     maxPlausibleSpeedMps: 340,
     networkMismatchKm: 1000,
     clockSkewToleranceMs: 10 * 60_000,
@@ -78,6 +102,10 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
     minimumDeviceTier: 'device',
     deviceTierBelowMinimum: 'reject',
     allowEmulators: false,
+    unattested: 'suspicious',
+    compromisedDeviceAction: 'score',
+    requirePlayLicense: false,
+    appAttestRiskMetricMax: 5,
     maxPlausibleSpeedMps: 340,
     networkMismatchKm: 1000,
     clockSkewToleranceMs: 10 * 60_000,

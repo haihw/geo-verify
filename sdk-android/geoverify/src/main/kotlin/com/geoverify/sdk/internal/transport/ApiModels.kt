@@ -9,11 +9,16 @@ import com.geoverify.sdk.internal.core.json.JsonObject
 import com.geoverify.sdk.internal.core.json.JsonReader
 import com.geoverify.sdk.internal.core.json.jsonObject
 
-/** Body of `POST /v1/challenges` (protocol §4). */
+/**
+ * Body of `POST /v1/challenges` (protocol §4). [context] and [subject] (already validated) bind the decision
+ * token to the customer's session and account (`ctx`, `subj`); each key is omitted when null.
+ */
 internal data class ChallengeRequest(
     val appId: String,
     val installId: String,
     val verificationLevel: VerificationLevel,
+    val context: String? = null,
+    val subject: String? = null,
 ) {
     fun toJsonBytes(): ByteArray = jsonObject {
         put("purpose", "verification")
@@ -22,6 +27,8 @@ internal data class ChallengeRequest(
         put("install_id", installId)
         put("sdk_version", SdkInfo.VERSION)
         put("verification_level", verificationLevel.name.lowercase())
+        context?.let { put("context", it) }
+        subject?.let { put("subject", it) }
     }.toJsonBytes()
 }
 

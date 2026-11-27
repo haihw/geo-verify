@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -105,6 +106,7 @@ class BackendInteropTest {
         location: LocationCollector = LiveLocationCollector(),
         permission: LocationPermission = LocationPermission.PRECISE,
         integrity: IntegritySection = IntegritySection(SectionStatus.COLLECTED),
+        options: VerificationOptions = VerificationOptions(15_000),
     ): VerificationResult {
         val configuration = GeoVerifyConfiguration(CLIENT_KEY, Environment.Custom(baseUrl!!), level)
         val installId = UUID.randomUUID().toString() // fresh install per case: no cross-test history
@@ -125,7 +127,7 @@ class BackendInteropTest {
             backoff = RecordingBackoff(),
         )
         val orchestrator = VerificationOrchestrator(ConfigurationValidator.validate(configuration)!!, dependencies)
-        return runBlocking { orchestrator.verify(VerificationOptions(15_000)) }
+        return runBlocking { orchestrator.verify(options) }
     }
 
     @Test
@@ -145,6 +147,21 @@ class BackendInteropTest {
         // The server-to-server lookup returns the same decision.
         val record = getJson("/v1/verifications/${result.receipt.verificationId}", "Bearer $SECRET_KEY")
         assertEquals("VERIFIED", record.string("decision"))
+    }
+
+    @Test
+    fun contextAndSubjectAreEchoedInTheSignedToken() {
+        val context = "ctx-" + UUID.randomUUID()
+        val subject = "subj-interop-1"
+        val result = verify(options = VerificationOptions(15_000, context = context, subject = subject))
+        val receipt = result.receipt
+        assertNotNull("expected a server decision, got $result", receipt)
+
+        // What the customer's backend checks: ctx is the one-time value it issued, subj is the signed-in account.
+        val claims = verifyToken(receipt!!.decisionToken)
+        assertEquals(context, claims.string("ctx"))
+        assertEquals(subject, claims.string("subj"))
+        assertEquals(receipt.verificationId, claims.string("sub"))
     }
 
     @Test

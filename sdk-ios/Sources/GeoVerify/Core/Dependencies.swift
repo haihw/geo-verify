@@ -7,6 +7,8 @@ struct VerificationDependencies: Sendable {
     var integrity: any IntegrityCollecting
     var network: any NetworkCollecting
     var motion: any MotionCollecting
+    /// DeviceCheck device token (`device_check` section), collected only when the challenge policy asks for it.
+    var deviceCheck: DeviceCheckCollector
     var attestation: any AttestationProviding
     var device: any DeviceInfoProviding
     var clock: GeoClock
@@ -29,6 +31,7 @@ struct DependencyFactory: Sendable {
             integrity: IntegrityCollector.live,
             network: LiveNetworkCollector(),
             motion: SensorMotionCollector.live(clock: clock),
+            deviceCheck: DeviceCheckCollector(provider: DeviceCheckDeviceTokenProvider()),
             attestation: AppAttestProvider(
                 service: DeviceCheckAppAttestService(),
                 keyStore: KeychainAttestationKeyStore(scope: configuration.storageScope)

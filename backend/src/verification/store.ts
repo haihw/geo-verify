@@ -1,5 +1,5 @@
 import type { Signal } from '../risk/context.ts';
-import type { Decision, Reason } from '../protocol/reasons.ts';
+import type { Decision, Level, Reason } from '../protocol/reasons.ts';
 
 /** The response a device received; stored so an identical retry gets the identical answer. */
 export interface VerificationResponse {
@@ -8,6 +8,8 @@ export interface VerificationResponse {
   decision: Decision;
   reasons: Reason[];
   assurance: 'attested' | 'unattested';
+  /** Effective level the decision was made at; null when the challenge was unknown. */
+  verification_level: Level | null;
   location: { latitude: number; longitude: number; horizontal_accuracy_m: number; timestamp_ms: number } | null;
   evaluated_at_ms: number;
   decision_token: string;
@@ -22,6 +24,8 @@ export interface VerificationRecord {
   fingerprint: string | null;
   platform: string;
   appId: string;
+  context: string | null;
+  subject: string | null;
   score: number | null;
   signals: Signal[];
   attestationProvider: string;

@@ -101,13 +101,17 @@ must stay atomic, because they are the replay boundary.
 |---|---|---|
 | Mock-location apps (Android developer option) | `isMock` → `LOCATION_SIMULATED`; Play Integrity device verdict | Rooted devices can hide the mock flag; then it relies on attestation + consistency |
 | iOS location simulation (Xcode, accessories, jailbreak tweaks) | `isSimulatedBySoftware`, App Attest, jailbreak indicators | Hardware GPS spoofers (SDR) look like genuine GNSS to the phone |
-| Emulators | Attestation fails/unavailable; emulator indicators; flat sensors | Emulators pass nothing hardware-backed; `high` level makes them unverifiable |
+| Emulators | Attestation fails/unavailable; emulator indicators; flat sensors | Emulators pass nothing hardware-backed: unverifiable at `high`, at best `SUSPICIOUS` at `standard` unless the tenant allows unattested results ([T1](threat-model.md#t1-attestation-downgrade-at-standard-verified)) |
 | Replay of a captured request | Single-use challenge, request hash binding, App Attest counter | None known within the TTL |
-| Repackaged / modified app | App Attest (genuine app only), Play `PLAY_RECOGNIZED` + signing cert | — |
+| Repackaged / modified app | App Attest (genuine app only), Play `PLAY_RECOGNIZED` + signing cert; unattested results capped at `SUSPICIOUS`; an install or account that attested before and stops is a downgrade | A tenant that sets `unattested: allow` accepts unattested `VERIFIED` results ([T1](threat-model.md#t1-attestation-downgrade-at-standard-verified)) |
 | Runtime hooking (Frida, Xposed, Substrate) | Hooking indicators; attestation still binds the evidence hash | A hooked genuine app can still feed fake coordinates into genuine attestation: attestation ≠ location truth |
 | VPN / proxy to fake network location | IP intel anonymizer + IP/GPS correlation | Residential proxies near the spoofed location |
-| Teleporting between requests | Server-timed impossible-travel | First request of a new install has no history |
+| Teleporting between requests | Server-timed impossible-travel, per install and per customer account (`subject`) | Without a `subject`, a new install ID starts with no history ([T5](threat-model.md#t5-history-keyed-on-a-client-chosen-install-id-verified)) |
 | Forging the decision | Ed25519-signed token, verified by the customer backend | — |
+| Using someone else's decision (token transplant, relay) | Short token TTL, single-use `jti`; `ctx`/`subj` claims bind the token to the customer's session and account | Only if the customer backend checks `ctx` and `subj`; a colluder physically at the location can still answer for someone else ([T3](threat-model.md#t3-no-binding-to-the-customers-user-session-or-action-verified)) |
+
+The full threat model, with attack surfaces and ranked findings, is in
+[threat-model.md](threat-model.md).
 
 **No client-side signal proves physical presence.** The system raises the cost of
 spoofing and makes it detectable; it cannot make spoofing impossible.

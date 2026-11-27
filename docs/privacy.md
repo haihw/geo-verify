@@ -13,18 +13,29 @@ GeoVerify collects the minimum needed to judge one location claim (AGENT.md §13
 | Connection type, VPN/proxy flags, carrier country (Android) | Network consistency | No SSID, BSSID, cell ID or IP from the device |
 | Motion aggregates (mean/std-dev of accelerometer and gyroscope magnitude) | Sensor/location consistency | No raw samples |
 | Attestation (App Attest assertion / Play Integrity token) | App and device integrity | Contains no location |
+| DeviceCheck device token (iOS, only when the tenant opts into DeviceCheck flags) | Device reputation across reinstalls | Opaque, Apple-encrypted, short-lived; the backend cannot read an identifier from it. Forwarded to Apple during the request, never stored or logged |
+| `context` (optional, from the customer's backend) | Binds the decision token to the customer's session (`ctx` claim) | Opaque one-time value; GeoVerify does not interpret it |
+| `subject` (optional, from the customer's backend) | Binds the token to the account (`subj` claim); account-level history and attestation state | Must be an opaque handle such as an HMAC of the user ID, never a raw user ID, email or phone number. The SDKs and the backend accept only 1–128 URL-safe characters, which rules out most raw identifiers such as email addresses |
 
 The backend also sees the connection's **IP address**: used for IP intelligence during
-the request, never logged or stored in metrics.
+the request, never logged or stored in metrics. It is held in memory as a rate-limit key
+(the IPv6 /64 prefix, not the full address, for IPv6) until its bucket refills: about a
+minute, or up to a day for the App Attest registration limit.
 
 ## Stored on the backend
 
 | Data | Retention (default) | Notes |
 |---|---|---|
 | Challenges | TTL + 10 min | Needed for replay protection |
-| Verification records (decision, reasons, triggered rules, score, selected fix) | 24 h (`retention.verificationRecordsMs`) | Lets the customer backend fetch the result |
-| Location history | 24 h, last 5 per install (`retention.historyMs`) | `VERIFIED` only, rounded to 3 decimals (~110 m) |
+| Verification records (decision, reasons, triggered rules, score, selected fix, `context`, `subject`) | 24 h (`retention.verificationRecordsMs`) | Lets the customer backend fetch the result |
+| Location history | 24 h, last 5 per install and per `subject` (`retention.historyMs`) | `VERIFIED` only, rounded to 3 decimals (~110 m) |
+| Installs and `subject`s that attested | 90 days since the last attestation (`retention.attestedSubjectsMs`) | The identifier and a timestamp, nothing else. Detects an install or account that stops attesting |
 | App Attest public keys + counters | Lifetime of the key | Public keys only |
+| App Attest receipt + risk metric per key | Lifetime of the key | Apple's receipt for the key and one number: keys attested for this app on the device in 30 days |
+
+**At Apple:** with DeviceCheck flags on, Apple stores two bits per device for the customer's developer team
+(and the month they last changed). GeoVerify sets one of them only after a hard-fraud rejection; the bit
+says nothing else about the user. Apple does not tell the developer which device it is.
 
 Logs carry decision metadata (tenant, verification ID, decision, reason and rule codes,
 latency), never coordinates, IPs, evidence or tokens. Metrics are aggregate counters.

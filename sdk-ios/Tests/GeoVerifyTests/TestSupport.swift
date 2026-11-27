@@ -202,6 +202,13 @@ final class FakeServer: HTTPTransport, @unchecked Sendable {
         requests.filter { $0.url.path.hasSuffix(endpoint) }
     }
 
+    /// Decoded `POST /v1/challenges` bodies with this `purpose`, in request order.
+    func challengeBodies(purpose: String) throws -> [[String: Any]] {
+        try requests(to: "/v1/challenges")
+            .map { try JSONHelpers.object($0.body ?? Data()) }
+            .filter { $0["purpose"] as? String == purpose }
+    }
+
     func setKeyNotRegistered(_ value: Bool) {
         state.withLock { $0.keyNotRegistered = value }
     }
@@ -347,6 +354,11 @@ final class FakeLocationCollector: LocationCollecting, @unchecked Sendable {
         var authorization = LocationAuthorizationSnapshot.precise
         var result: LocationCollection?
         var hang = false
+        /// Real time the collection takes before returning (0: immediately).
+        var delay: TimeInterval = 0
+        /// Collection waits (up to 2 s) for this condition; whether it held is recorded in `gateSatisfied`.
+        var gate: (@Sendable () -> Bool)?
+        var gateSatisfied: Bool?
         var rendezvous: Int?
         var collectCalls = 0
         var activeCollections = 0
@@ -380,6 +392,13 @@ final class FakeLocationCollector: LocationCollecting, @unchecked Sendable {
         }
         if let rendezvous = config.rendezvous {
             await waitUntil(timeout: 2) { [state] in state.snapshot.collectCalls >= rendezvous }
+        }
+        if let gate = config.gate {
+            let satisfied = await waitUntil(timeout: 2, gate)
+            state.withLock { $0.gateSatisfied = satisfied }
+        }
+        if config.delay > 0 {
+            try? await Task.sleep(nanoseconds: Nanoseconds.from(seconds: config.delay))
         }
         return config.result ?? .collected(sampleFixes, permission: permission)
     }
@@ -493,6 +512,50 @@ final class FakeAppAttestService: AppAttestServicing, @unchecked Sendable {
     }
 }
 
+// MARK: - Fake DeviceCheck device token
+
+/// Stands in for `DCDevice.current`; tests must never reach the real one (it exists on macOS too).
+final class FakeDeviceTokenProvider: DeviceTokenProviding, @unchecked Sendable {
+    /// Standard base64 of these bytes is `+//+ABA=` (with `+`, `/` and padding), so base64url would differ.
+    static let sampleToken = Data([0xFB, 0xFF, 0xFE, 0x00, 0x10])
+
+    struct State {
+        var supported = true
+        var token = FakeDeviceTokenProvider.sampleToken
+        var error: AppAttestError?
+        /// Like a DeviceCheck callback that never arrives: returns only when the task is cancelled.
+        var hang = false
+        var calls = 0
+        var stoppedAfterCancel = 0
+    }
+
+    let state = Locked(State())
+
+    init(supported: Bool = true) {
+        state.withLock { $0.supported = supported }
+    }
+
+    var isSupported: Bool { state.snapshot.supported }
+
+    func generateToken() async throws -> Data {
+        let config = state.withLock { state -> State in
+            state.calls += 1
+            return state
+        }
+        if config.hang {
+            do {
+                // The same bridge the live provider uses: the callback never fires, only cancellation resumes it.
+                return try await withCancellableContinuation { (_: @escaping @Sendable (Result<Data, Error>) -> Void) in }
+            } catch {
+                state.withLock { $0.stoppedAfterCancel += 1 }
+                throw error
+            }
+        }
+        if let error = config.error { throw error }
+        return config.token
+    }
+}
+
 final class InMemoryKeyStore: AttestationKeyStore, @unchecked Sendable {
     let stored: Locked<String?>
     let deletes = Locked(0)
@@ -526,6 +589,9 @@ final class Harness: @unchecked Sendable {
     let integrity = FakeIntegrityCollector()
     let network = FakeNetworkCollector()
     let motion = FakeMotionCollector()
+    let deviceToken = FakeDeviceTokenProvider()
+    /// `DeviceCheckCollector.timeout`; the production 3 s by default.
+    var deviceCheckTimeout: TimeInterval = 3
     let attestService: FakeAppAttestService
     let keyStore: InMemoryKeyStore
     let clock = TestClock()
@@ -550,6 +616,7 @@ final class Harness: @unchecked Sendable {
             integrity: integrity,
             network: network,
             motion: motion,
+            deviceCheck: DeviceCheckCollector(provider: deviceToken, timeout: deviceCheckTimeout),
             attestation: AppAttestProvider(service: attestService, keyStore: keyStore),
             device: device,
             clock: clock.clock,
@@ -561,8 +628,8 @@ final class Harness: @unchecked Sendable {
         VerificationOrchestrator(configuration: Self.configuration, dependencies: dependencies, submissionLock: lock)
     }
 
-    func verify(timeout: TimeInterval = 15) async -> VerificationResult {
-        await orchestrator().verify(options: VerificationOptions(timeout: timeout))
+    func verify(timeout: TimeInterval = 15, context: String? = nil, subject: String? = nil) async -> VerificationResult {
+        await orchestrator().verify(options: VerificationOptions(timeout: timeout, context: context, subject: subject))
     }
 
     func factory() -> DependencyFactory {

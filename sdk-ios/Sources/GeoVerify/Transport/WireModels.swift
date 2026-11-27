@@ -16,6 +16,12 @@ struct ChallengeRequestBody: Encodable, Sendable, Equatable {
     var installId: String
     var sdkVersion: String
     var verificationLevel: String
+    /// The customer's one-time session value (`VerificationOptions.context`), echoed as the `ctx` claim.
+    /// Verification challenges only; the key is omitted when `nil`.
+    var context: String? = nil
+    /// The customer's opaque account handle (`VerificationOptions.subject`), echoed as the `subj` claim.
+    /// Verification challenges only; the key is omitted when `nil`.
+    var subject: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case purpose, platform
@@ -23,6 +29,7 @@ struct ChallengeRequestBody: Encodable, Sendable, Equatable {
         case installId = "install_id"
         case sdkVersion = "sdk_version"
         case verificationLevel = "verification_level"
+        case context, subject
     }
 }
 
@@ -111,11 +118,13 @@ struct PolicyWire: Decodable, Sendable {
     var motion: Motion?
     var network: Toggle?
     var integrityChecks: Toggle?
+    var deviceCheck: Toggle?
 
     enum CodingKeys: String, CodingKey {
         case verificationLevel = "verification_level"
         case attestation, location, motion, network
         case integrityChecks = "integrity_checks"
+        case deviceCheck = "device_check"
     }
 
     init(from decoder: Decoder) throws {
@@ -126,6 +135,7 @@ struct PolicyWire: Decodable, Sendable {
         motion = try? c.decodeIfPresent(Motion.self, forKey: .motion)
         network = try? c.decodeIfPresent(Toggle.self, forKey: .network)
         integrityChecks = try? c.decodeIfPresent(Toggle.self, forKey: .integrityChecks)
+        deviceCheck = try? c.decodeIfPresent(Toggle.self, forKey: .deviceCheck)
     }
 }
 

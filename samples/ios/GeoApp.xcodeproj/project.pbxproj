@@ -1,0 +1,237 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		6E0A10000000000000000001 /* GeoVerify in Frameworks */ = {isa = PBXBuildFile; productRef = 6E0A10000000000000000020 /* GeoVerify */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		6E0A10000000000000000002 /* GeoApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GeoApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6E0A10000000000000000003 /* GeoApp.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GeoApp.xcconfig; sourceTree = "<group>"; };
+		6E0A10000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6E0A10000000000000000005 /* GeoApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GeoApp.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		6E0A10000000000000000006 /* GeoApp */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GeoApp;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		6E0A10000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6E0A10000000000000000001 /* GeoVerify in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		6E0A10000000000000000008 = {
+			isa = PBXGroup;
+			children = (
+				6E0A10000000000000000006 /* GeoApp */,
+				6E0A10000000000000000009 /* Config */,
+				6E0A1000000000000000000A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		6E0A10000000000000000009 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				6E0A10000000000000000003 /* GeoApp.xcconfig */,
+				6E0A10000000000000000004 /* Info.plist */,
+				6E0A10000000000000000005 /* GeoApp.entitlements */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		6E0A1000000000000000000A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6E0A10000000000000000002 /* GeoApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6E0A1000000000000000000B /* GeoApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6E0A10000000000000000011 /* Build configuration list for PBXNativeTarget "GeoApp" */;
+			buildPhases = (
+				6E0A1000000000000000000C /* Sources */,
+				6E0A10000000000000000007 /* Frameworks */,
+				6E0A1000000000000000000D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6E0A10000000000000000006 /* GeoApp */,
+			);
+			name = GeoApp;
+			packageProductDependencies = (
+				6E0A10000000000000000020 /* GeoVerify */,
+			);
+			productName = GeoApp;
+			productReference = 6E0A10000000000000000002 /* GeoApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6E0A1000000000000000000E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					6E0A1000000000000000000B = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = 6E0A10000000000000000010 /* Build configuration list for PBXProject "GeoApp" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 6E0A10000000000000000008;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6E0A10000000000000000021 /* XCLocalSwiftPackageReference "../../sdk-ios" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6E0A1000000000000000000A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6E0A1000000000000000000B /* GeoApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6E0A1000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6E0A1000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		6E0A10000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GEO_APP_ATTEST_ENVIRONMENT = development;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		6E0A10000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GEO_APP_ATTEST_ENVIRONMENT = production;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		6E0A10000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6E0A10000000000000000003 /* GeoApp.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		6E0A10000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6E0A10000000000000000003 /* GeoApp.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6E0A10000000000000000010 /* Build configuration list for PBXProject "GeoApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6E0A10000000000000000012 /* Debug */,
+				6E0A10000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6E0A10000000000000000011 /* Build configuration list for PBXNativeTarget "GeoApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6E0A10000000000000000014 /* Debug */,
+				6E0A10000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6E0A10000000000000000021 /* XCLocalSwiftPackageReference "../../sdk-ios" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../sdk-ios";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6E0A10000000000000000020 /* GeoVerify */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6E0A10000000000000000021 /* XCLocalSwiftPackageReference "../../sdk-ios" */;
+			productName = GeoVerify;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 6E0A1000000000000000000E /* Project object */;
+}

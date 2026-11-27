@@ -31,6 +31,9 @@ struct VerificationPolicy: Sendable, Equatable {
     var motion = MotionPolicy()
     var networkEnabled = true
     var integrityEnabled = true
+    /// `policy.device_check.enabled`: send a DeviceCheck device token (evidence schema 1.1). Off unless the
+    /// backend asks for it; an absent or malformed `device_check` object leaves it off.
+    var deviceCheckEnabled = false
 
     static let defaults = VerificationPolicy()
 
@@ -69,6 +72,7 @@ struct VerificationPolicy: Sendable, Equatable {
         }
         if let enabled = wire.network?.enabled { networkEnabled = enabled }
         if let enabled = wire.integrityChecks?.enabled { integrityEnabled = enabled }
+        if let enabled = wire.deviceCheck?.enabled { deviceCheckEnabled = enabled }
     }
 
     private static func int(_ value: Double?) -> Int? {

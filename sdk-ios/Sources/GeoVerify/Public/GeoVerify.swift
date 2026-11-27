@@ -80,7 +80,9 @@ public enum GeoVerify {
     /// permission is missing or location services are off, the call returns at
     /// once without contacting the backend.
     ///
-    /// - Parameter options: Per-call options, chiefly the overall ``VerificationOptions/timeout``.
+    /// - Parameter options: Per-call options: the overall ``VerificationOptions/timeout``, and the
+    ///   ``VerificationOptions/context`` and ``VerificationOptions/subject`` that bind the decision
+    ///   token to your user's session and account.
     /// - Returns: The decision. Never throws: failures such as
     ///   ``VerificationReason/networkUnavailable``, ``VerificationReason/timeout`` or
     ///   ``VerificationReason/locationPermissionDenied`` are
@@ -118,7 +120,9 @@ public enum GeoVerify {
     /// (then with ``VerificationReason/cancelled``).
     ///
     /// - Parameters:
-    ///   - options: Per-call options, chiefly the overall ``VerificationOptions/timeout``.
+    ///   - options: Per-call options: the overall ``VerificationOptions/timeout``, and the
+    ///     ``VerificationOptions/context`` and ``VerificationOptions/subject`` that bind the decision
+    ///     token to your user's session and account.
     ///   - completion: Receives the result on the main queue.
     /// - Returns: A handle that cancels the verification. Discarding it does not cancel.
     ///

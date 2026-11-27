@@ -62,6 +62,17 @@ export interface MotionSection {
   gyroMagnitudeStddev: number | null;
 }
 
+/**
+ * Schema 1.1, iOS only: a DeviceCheck device token (`DCDevice.generateToken`), sent when the
+ * challenge policy enables `device_check`. Opaque; the backend only forwards it to Apple.
+ */
+export interface DeviceCheckSection {
+  status: SectionStatus;
+  reason: UnavailableReason | null;
+  /** Standard base64. Present only when status is `collected`. */
+  token: string | null;
+}
+
 export interface Evidence {
   schemaVersion: string;
   challengeId: string;
@@ -81,4 +92,5 @@ export interface Evidence {
   integrity: IntegritySection;
   network: NetworkSection;
   motion: MotionSection;
+  deviceCheck: DeviceCheckSection;
 }

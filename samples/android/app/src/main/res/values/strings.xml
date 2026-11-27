@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GeoVerify Sample</string>
+    <string name="backend_url">Backend URL</string>
+    <string name="backend_url_hint" translatable="false">http://127.0.0.1:8080</string>
+    <string name="backend_note">Start it on your computer with <tt>cd backend &amp;&amp; npm start</tt>, then run <tt>adb reverse tcp:8080 tcp:8080</tt>. The SDK allows plain http only to localhost, 127.0.0.1 and ::1, so 10.0.2.2 is refused; anything else needs https.</string>
+    <string name="client_key">Client key: %1$s</string>
+    <string name="verify">Verify location</string>
+    <string name="verifying">Verifying…</string>
+    <string name="decision">Decision</string>
+    <string name="reasons">Reasons</string>
+    <string name="verification_id">Verification ID</string>
+    <string name="location">Location</string>
+    <string name="elapsed">Took</string>
+    <string name="none">none</string>
+    <string name="local_result">none (decided on the device)</string>
+    <string name="disclaimer">For display only. A real app sends the decision token to its own backend and acts on what that backend says.</string>
+</resources>

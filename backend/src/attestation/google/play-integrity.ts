@@ -1,5 +1,5 @@
 import { createSign } from 'node:crypto';
-import type { AttestationOutcome } from '../types.ts';
+import type { AttestationOutcome, PlaySignals } from '../types.ts';
 import type { DeviceTier } from '../../risk/policy.ts';
 
 /**
@@ -9,8 +9,9 @@ import type { DeviceTier } from '../../risk/policy.ts';
 export interface PlayIntegrityPayload {
   requestDetails?: { requestPackageName?: string; requestHash?: string; timestampMillis?: string | number };
   appIntegrity?: { appRecognitionVerdict?: string; packageName?: string; certificateSha256Digest?: string[]; versionCode?: string };
-  deviceIntegrity?: { deviceRecognitionVerdict?: string[] };
+  deviceIntegrity?: { deviceRecognitionVerdict?: string[]; recentDeviceActivity?: { deviceActivityLevel?: string } };
   accountDetails?: { appLicensingVerdict?: string };
+  environmentDetails?: { playProtectVerdict?: string; appAccessRiskVerdict?: { appsDetected?: string[] } };
 }
 
 export class PlayIntegrityDecodeError extends Error {
@@ -47,6 +48,22 @@ function deviceTier(verdicts: string[] | undefined): DeviceTier {
   return 'none';
 }
 
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 && v.length <= 64 ? v : undefined);
+
+/** The optional verdict fields (docs/threat-model.md T7); malformed values are dropped. */
+export function playSignals(payload: PlayIntegrityPayload): PlaySignals {
+  const signals: PlaySignals = {};
+  const activity = str(payload.deviceIntegrity?.recentDeviceActivity?.deviceActivityLevel);
+  if (activity) signals.activityLevel = activity;
+  const protect = str(payload.environmentDetails?.playProtectVerdict);
+  if (protect) signals.playProtect = protect;
+  const apps = payload.environmentDetails?.appAccessRiskVerdict?.appsDetected;
+  if (Array.isArray(apps)) signals.appsDetected = apps.map(str).filter((a): a is string => a !== undefined).slice(0, 16);
+  const licensing = str(payload.accountDetails?.appLicensingVerdict);
+  if (licensing) signals.licensing = licensing;
+  return signals;
+}
+
 /** Turns a decoded payload into an outcome. Binding, freshness and app identity are hard checks. */
 export function evaluatePlayIntegrity(payload: PlayIntegrityPayload, expect: PlayIntegrityExpectations): AttestationOutcome {
   const invalid = (detail: string): AttestationOutcome => ({ status: 'invalid', provider: 'play_integrity', detail });
@@ -59,6 +76,8 @@ export function evaluatePlayIntegrity(payload: PlayIntegrityPayload, expect: Pla
   }
 
   const tier = deviceTier(payload.deviceIntegrity?.deviceRecognitionVerdict);
+  const signals = playSignals(payload);
+  const play = Object.keys(signals).length > 0 ? { play: signals } : {};
   const app = payload.appIntegrity;
   switch (app?.appRecognitionVerdict) {
     case 'PLAY_RECOGNIZED':
@@ -67,14 +86,14 @@ export function evaluatePlayIntegrity(payload: PlayIntegrityPayload, expect: Pla
       return invalid('app_unrecognized');
     default:
       // UNEVALUATED (or absent): Google could not judge the app. Missing evidence, not fraud.
-      return { status: 'unavailable', provider: 'play_integrity', reason: 'app_unevaluated', deviceTier: tier };
+      return { status: 'unavailable', provider: 'play_integrity', reason: 'app_unevaluated', deviceTier: tier, ...play };
   }
   if (app.packageName !== expect.packageName) return invalid('app_package_mismatch');
   if (expect.certificateDigests.length > 0) {
     const digests = app.certificateSha256Digest ?? [];
     if (!digests.some((d) => expect.certificateDigests.includes(d))) return invalid('certificate_mismatch');
   }
-  return { status: 'valid', provider: 'play_integrity', deviceTier: tier };
+  return { status: 'valid', provider: 'play_integrity', deviceTier: tier, ...play };
 }
 
 export interface ServiceAccount {

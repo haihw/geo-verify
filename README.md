@@ -20,6 +20,7 @@ The product requirements and engineering rules are in [AGENT.md](AGENT.md).
 | [`docs/protocol.md`](docs/protocol.md) | Wire protocol v1: challenge, binding, evidence, decisions, reason codes |
 | [`docs/sdk-api.md`](docs/sdk-api.md) | The public SDK API, shared by iOS and Android |
 | [`docs/architecture.md`](docs/architecture.md) | Components, trust boundaries, threat coverage |
+| [`docs/threat-model.md`](docs/threat-model.md) | Adversaries, attack surface, ranked findings and fixes |
 | [`docs/risk-engine.md`](docs/risk-engine.md) | Rules, weights, decision precedence, policies |
 | [`docs/backend.md`](docs/backend.md) | Running and configuring the backend, production checklist |
 | [`docs/privacy.md`](docs/privacy.md) | What is collected, stored and for how long |
@@ -30,6 +31,7 @@ The product requirements and engineering rules are in [AGENT.md](AGENT.md).
 | [`sdk-ios/`](sdk-ios) | iOS SDK (Swift Package, iOS 15+) |
 | [`sdk-android/`](sdk-android) | Android SDK (Kotlin library, minSdk 24) |
 | [`scripts/interop.sh`](scripts/interop.sh) | Runs both SDKs against a live local backend |
+| [`samples/`](samples) | Minimal iOS and Android apps that run a verification against a backend (simulator, emulator, devices) |
 
 ## Quick start
 
@@ -62,7 +64,8 @@ scripts/interop.sh all
 ```
 
 Integrating the SDK into an app: [`sdk-ios/README.md`](sdk-ios/README.md),
-[`sdk-android/README.md`](sdk-android/README.md).
+[`sdk-android/README.md`](sdk-android/README.md). Sample apps to run in a simulator, emulator or on a
+device: [`samples/README.md`](samples/README.md).
 
 ## How a verification works
 
@@ -85,9 +88,9 @@ Roadmap phases are those of [AGENT.md §17](AGENT.md#17-development-roadmap).
 | Phase | State |
 |---|---|
 | 1 Foundation | Done: structure, public API, GPS collection, mock detection, IP/GPS comparison, verification API, schema, risk engine. Invalid and expired challenges are rejected |
-| 2 Device security | Implemented: App Attest (client + server), Play Integrity (client + server verdict evaluation), root/jailbreak/emulator/hooking indicators, replay protection. **Not yet exercised against real Apple/Google services** |
+| 2 Device security | Implemented: App Attest (client + server), Play Integrity (client + server verdict evaluation), root/jailbreak/emulator/hooking indicators, replay protection, Apple device reputation on iOS (App Attest risk metric, opt-in DeviceCheck device flags). **Not yet exercised against real Apple/Google services** |
 | 3 Advanced detection | Partial: in-request teleport, motion/location consistency, server-side impossible travel, clock checks. Missing: GNSS raw-measurement analysis, false-positive measurement on real cohorts |
-| 4 Production hardening | Started: docs, CI workflow, sample evidence. Missing: shared storage, a real IP intelligence provider, sample apps, battery/performance profiling, release process |
+| 4 Production hardening | Started: docs, CI workflow, sample evidence, sample apps (simulator and emulator only so far). Missing: shared storage, a real IP intelligence provider, battery/performance profiling, release process |
 
 Before production: run the device-security path on real hardware, replace the in-memory
 stores, plug in IP intelligence, and calibrate the rule weights on labelled data

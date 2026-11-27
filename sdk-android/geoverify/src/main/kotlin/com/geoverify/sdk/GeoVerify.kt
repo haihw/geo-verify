@@ -112,7 +112,8 @@ public object GeoVerify {
      * }
      * ```
      *
-     * @param options Per-call options (overall timeout).
+     * @param options Per-call options (overall timeout; optional `context` and `subject` binding the decision
+     *   token to your user, see [VerificationOptions]).
      * @return The verification outcome. Forward its receipt's decision token to your backend before acting on it.
      */
     public suspend fun verifyLocation(options: VerificationOptions = VerificationOptions()): VerificationResult {
@@ -137,7 +138,8 @@ public object GeoVerify {
      * handle.cancel()
      * ```
      *
-     * @param options Per-call options (overall timeout).
+     * @param options Per-call options (overall timeout; optional `context` and `subject` binding the decision
+     *   token to your user, see [VerificationOptions]).
      * @param callback Receives the result on the main thread.
      * @return A handle to cancel the verification.
      */

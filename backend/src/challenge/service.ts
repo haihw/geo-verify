@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Tenant } from '../config.ts';
+import type { Tenant, TenantApp } from '../config.ts';
 import { HttpError } from '../http/errors.ts';
 import type { Level, Platform } from '../protocol/reasons.ts';
 import { maxLevel, resolvePolicy, type LevelPolicy } from '../risk/policy.ts';
@@ -10,6 +10,8 @@ import { isObject } from '../util/json.ts';
 import type { ChallengePurpose, ChallengeStore } from './store.ts';
 
 const INSTALL_ID = /^[0-9a-fA-F-]{36}$/;
+/** `context` and `subject`: opaque to us, URL-safe, short (protocol §4). */
+export const BINDING_VALUE = /^[A-Za-z0-9._~:-]{1,128}$/;
 const NONCE_BYTES = 32;
 
 export interface ChallengeResponse {
@@ -24,6 +26,8 @@ export interface ChallengeResponse {
     motion: { enabled: boolean; window_ms: number; sample_rate_hz: number };
     network: { enabled: boolean };
     integrity_checks: { enabled: boolean };
+    /** Schema 1.1: whether the iOS SDK should add a DeviceCheck device token to the evidence. */
+    device_check: { enabled: boolean };
   };
 }
 
@@ -32,11 +36,13 @@ export class ChallengeService {
   readonly #store: ChallengeStore;
   readonly #clock: Clock;
   readonly #ttlMs: number;
+  readonly #deviceCheckEnabled: (app: TenantApp) => boolean;
 
-  constructor(deps: { store: ChallengeStore; clock: Clock; ttlMs: number }) {
+  constructor(deps: { store: ChallengeStore; clock: Clock; ttlMs: number; deviceCheckEnabled?: (app: TenantApp) => boolean }) {
     this.#store = deps.store;
     this.#clock = deps.clock;
     this.#ttlMs = deps.ttlMs;
+    this.#deviceCheckEnabled = deps.deviceCheckEnabled ?? (() => false);
   }
 
   async issue(tenant: Tenant, body: unknown): Promise<ChallengeResponse> {
@@ -46,15 +52,28 @@ export class ChallengeService {
     const appId = body['app_id'];
     const installId = body['install_id'];
     const requested = body['verification_level'] ?? 'standard';
+    const context = body['context'] ?? null;
+    const subject = body['subject'] ?? null;
     if (purpose !== 'verification' && purpose !== 'app_attest_registration') throw new HttpError(400, 'invalid_request', 'purpose is invalid');
     if (platform !== 'ios' && platform !== 'android') throw new HttpError(400, 'invalid_request', 'platform must be ios or android');
     if (typeof appId !== 'string' || appId.length === 0 || appId.length > 255) throw new HttpError(400, 'invalid_request', 'app_id is required');
     if (typeof installId !== 'string' || !INSTALL_ID.test(installId)) throw new HttpError(400, 'invalid_request', 'install_id must be a UUID');
     if (requested !== 'standard' && requested !== 'high') throw new HttpError(400, 'invalid_request', 'verification_level must be standard or high');
     if (purpose === 'app_attest_registration' && platform !== 'ios') throw new HttpError(400, 'invalid_request', 'app_attest_registration is iOS only');
-    if (!tenant.apps.some((a) => a.platform === platform && a.appId === appId)) throw new HttpError(403, 'app_not_allowed', 'app is not registered for this client key');
+    for (const [name, value] of [['context', context], ['subject', subject]] as const) {
+      if (value !== null && (typeof value !== 'string' || !BINDING_VALUE.test(value))) {
+        throw new HttpError(400, 'invalid_request', `${name} must be 1–128 characters of A–Z a–z 0–9 . _ ~ : -`);
+      }
+      if (value !== null && purpose !== 'verification') throw new HttpError(400, 'invalid_request', `${name} applies to verification challenges only`);
+    }
+    if (purpose === 'verification' && context === null && tenant.requireContext) {
+      throw new HttpError(400, 'context_required', 'this tenant requires a context from your backend in every verification');
+    }
+    const app = tenant.apps.find((a) => a.platform === platform && a.appId === appId);
+    if (!app) throw new HttpError(403, 'app_not_allowed', 'app is not registered for this client key');
 
-    const level = maxLevel(requested, tenant.minimumLevel);
+    // The client can raise the level, never lower it below the tenant's or the app's minimum (T2).
+    const level = maxLevel(maxLevel(requested, tenant.minimumLevel), app.minimumLevel ?? 'standard');
     const policy = resolvePolicy(level, tenant.policyOverrides);
     const now = this.#clock.nowMs();
     const record = {
@@ -66,6 +85,8 @@ export class ChallengeService {
       installId: installId.toLowerCase(),
       purpose: purpose as ChallengePurpose,
       level,
+      context: context as string | null,
+      subject: subject as string | null,
       issuedAtMs: now,
       expiresAtMs: now + this.#ttlMs,
     };
@@ -83,6 +104,7 @@ export class ChallengeService {
         motion: { enabled: c.motionEnabled, window_ms: c.motionWindowMs, sample_rate_hz: c.motionSampleRateHz },
         network: { enabled: c.networkEnabled },
         integrity_checks: { enabled: c.integrityChecksEnabled },
+        device_check: { enabled: record.purpose === 'verification' && this.#deviceCheckEnabled(app) },
       },
     };
   }

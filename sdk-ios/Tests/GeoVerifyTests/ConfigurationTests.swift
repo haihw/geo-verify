@@ -44,6 +44,7 @@ struct ConfigurationTests {
         #expect(policy.location == LocationPolicy(desiredAccuracyM: 100, timeoutMs: 8000, maxFixAgeMs: 30_000, maxFixes: 3))
         #expect(policy.motion == MotionPolicy(enabled: true, windowMs: 1000, sampleRateHz: 50))
         #expect(policy.networkEnabled && policy.integrityEnabled)
+        #expect(!policy.deviceCheckEnabled, "DeviceCheck tokens only when the backend asks")
     }
 
     private func decodePolicy(_ json: String) throws -> VerificationPolicy {
@@ -75,6 +76,46 @@ struct ConfigurationTests {
         #expect(policy.motion.enabled)
     }
 
+    @Test("Policy: device_check.enabled true turns the DeviceCheck token on, false keeps it off")
+    func policyDeviceCheckEnabled() throws {
+        #expect(try decodePolicy(#"{"device_check":{"enabled":true}}"#).deviceCheckEnabled)
+        #expect(try !decodePolicy(#"{"device_check":{"enabled":false}}"#).deviceCheckEnabled)
+        // Other sections are unaffected.
+        let policy = try decodePolicy(#"{"network":{"enabled":false},"device_check":{"enabled":true,"future":1}}"#)
+        #expect(policy.deviceCheckEnabled)
+        #expect(!policy.networkEnabled)
+        #expect(policy.integrityEnabled)
+    }
+
+    @Test("Policy: absent or malformed device_check → disabled", arguments: [
+        #"{}"#,
+        #"{"device_check":null}"#,
+        #"{"device_check":{}}"#,
+        #"{"device_check":true}"#,
+        #"{"device_check":"enabled"}"#,
+        #"{"device_check":[true]}"#,
+        #"{"device_check":{"enabled":"yes"}}"#,
+        #"{"device_check":{"enabled":null}}"#,
+    ])
+    func policyDeviceCheckDisabled(json: String) throws {
+        let policy = try decodePolicy(json)
+        #expect(!policy.deviceCheckEnabled, "\(json)")
+        #expect(policy.networkEnabled && policy.integrityEnabled, "a bad device_check must not affect other sections")
+    }
+
+    @Test("A challenge carrying device_check decodes it; a malformed one does not fail the challenge")
+    func deviceCheckInChallenge() throws {
+        let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        let enabled = #"{"challenge_id":"chl_x","nonce":"\#(nonce)","policy":{"device_check":{"enabled":true}}}"#
+        let body = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(enabled.utf8))
+        #expect(VerificationPolicy(wire: body.policy).deviceCheckEnabled)
+
+        let malformed = #"{"challenge_id":"chl_x","nonce":"\#(nonce)","policy":{"attestation":"required","device_check":7}}"#
+        let other = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(malformed.utf8))
+        #expect(!VerificationPolicy(wire: other.policy).deviceCheckEnabled)
+        #expect(VerificationPolicy(wire: other.policy).attestation == .required)
+    }
+
     @Test("A challenge with a malformed policy still decodes, with defaults")
     func malformedPolicyInChallenge() throws {
         let json = #"{"challenge_id":"chl_x","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","policy":"nonsense"}"#
@@ -90,6 +131,14 @@ struct ConfigurationTests {
         #expect(VerificationOptions(timeout: .infinity).effectiveTimeout == 15)
         #expect(VerificationOptions(timeout: -3).effectiveTimeout == 0)
         #expect(VerificationOptions(timeout: 1e9).effectiveTimeout == 3600)
+    }
+
+    @Test("Options: context and subject default to nil")
+    func optionsBindingDefaults() {
+        #expect(VerificationOptions().context == nil)
+        #expect(VerificationOptions().subject == nil)
+        #expect(VerificationOptions(timeout: 20) == VerificationOptions(timeout: 20, context: nil, subject: nil))
+        #expect(VerificationOptions().userBinding == UserBinding(context: nil, subject: nil))
     }
 
     @Test("base64url: unpadded output, padded or unpadded input")
@@ -240,15 +289,30 @@ struct ResultMapperTests {
     func reasonConstants() {
         let codes: [VerificationReason] = [
             .locationSimulated, .locationInconsistent, .impossibleTravel, .networkLocationMismatch, .anonymizingNetwork,
-            .deviceIntegrityCompromised, .appIntegrityFailed, .clockInconsistent, .sensorInconsistent, .challengeInvalid,
+            .deviceIntegrityCompromised, .deviceReputationRisk, .appIntegrityFailed, .clockInconsistent,
+            .sensorInconsistent, .challengeInvalid,
             .challengeExpired, .replayDetected, .malformedEvidence, .attestationUnavailable, .locationUnavailable,
             .locationPermissionDenied, .locationServicesDisabled, .preciseLocationRequired, .locationAccuracyInsufficient,
             .locationStale, .sdkNotInitialized, .configurationInvalid, .networkUnavailable, .timeout, .serviceUnavailable,
             .rateLimited, .cancelled, .internalError,
         ]
-        #expect(Set(codes.map(\.code)).count == 28)
+        #expect(Set(codes.map(\.code)).count == 29)
         #expect(codes.allSatisfy { $0.code == $0.code.uppercased() })
         #expect(VerificationReason(code: "LOCATION_STALE") == .locationStale)
         #expect(VerificationReason.timeout.description == "TIMEOUT")
+    }
+
+    @Test("DEVICE_REPUTATION_RISK round-trips through the constant and a server decision")
+    func deviceReputationRisk() throws {
+        #expect(VerificationReason.deviceReputationRisk.code == "DEVICE_REPUTATION_RISK")
+        #expect(VerificationReason(code: "DEVICE_REPUTATION_RISK") == .deviceReputationRisk)
+        #expect(VerificationReason.deviceReputationRisk.description == "DEVICE_REPUTATION_RISK")
+        let result = ResultMapper.map(try response("SUSPICIOUS", reasons: ["DEVICE_REPUTATION_RISK", "ANONYMIZING_NETWORK"]))
+        guard case .suspicious(let suspicious) = result else {
+            Issue.record("expected suspicious, got \(result)")
+            return
+        }
+        #expect(suspicious.reasons == [.deviceReputationRisk, .anonymizingNetwork])
+        #expect(suspicious.reasons.first?.code == "DEVICE_REPUTATION_RISK")
     }
 }

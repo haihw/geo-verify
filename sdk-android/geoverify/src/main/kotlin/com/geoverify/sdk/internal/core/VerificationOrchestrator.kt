@@ -8,6 +8,7 @@ import com.geoverify.sdk.internal.attestation.AttestationPayload
 import com.geoverify.sdk.internal.attestation.AttestationUnavailableReason
 import com.geoverify.sdk.internal.attestation.RequestBinding
 import com.geoverify.sdk.internal.configuration.AttestationRequirement
+import com.geoverify.sdk.internal.configuration.ConfigurationValidator
 import com.geoverify.sdk.internal.configuration.LocationPolicy
 import com.geoverify.sdk.internal.configuration.ResolvedConfiguration
 import com.geoverify.sdk.internal.configuration.VerificationPolicy
@@ -37,7 +38,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * 1. Local preconditions: location permission granted and location services on. Otherwise a local
  *    `UnableToVerify` without contacting the backend.
- * 2. `POST /v1/challenges` (bounded retries).
+ * 2. `POST /v1/challenges` (bounded retries), carrying the caller's `context` / `subject` when set. A restart
+ *    after `CHALLENGE_EXPIRED` sends the same values; the first (rejected) decision is discarded, so the app
+ *    still receives a single token for that context.
  * 3. Collect location, integrity, network and motion evidence **concurrently**, per the challenge `policy`.
  * 4. Serialise the evidence **once**; compute `request_hash` over those bytes (§3).
  * 5. Attestation bound to `request_hash` (unless the policy disables it).
@@ -54,28 +57,36 @@ internal class VerificationOrchestrator(
     private val api = GeoVerifyApi(config.baseUrl, config.clientKey, deps.transport, deps.backoff)
 
     suspend fun verify(options: VerificationOptions): VerificationResult {
-        if (options.timeoutMillis <= 0) return ResultMapper.local(VerificationReason.CONFIGURATION_INVALID)
+        // Non-positive timeout, or a malformed context/subject: refused before any request.
+        if (!ConfigurationValidator.isValid(options)) return ResultMapper.local(VerificationReason.CONFIGURATION_INVALID)
         return withContext(deps.workDispatcher) {
             withTimeoutOrNull(options.timeoutMillis) {
-                catchingFailures({ ResultMapper.local(VerificationReason.INTERNAL_ERROR) }) { runWithRestart() }
+                catchingFailures({ ResultMapper.local(VerificationReason.INTERNAL_ERROR) }) { runWithRestart(options) }
             } ?: ResultMapper.local(VerificationReason.TIMEOUT)
         }
     }
 
-    private suspend fun runWithRestart(): VerificationResult {
-        val first = runOnce()
+    private suspend fun runWithRestart(options: VerificationOptions): VerificationResult {
+        val first = runOnce(options)
         val expired = first is VerificationResult.Rejected && first.reason == VerificationReason.CHALLENGE_EXPIRED
-        return if (expired) runOnce() else first
+        return if (expired) runOnce(options) else first
     }
 
-    private suspend fun runOnce(): VerificationResult {
+    private suspend fun runOnce(options: VerificationOptions): VerificationResult {
         val permission = deps.locationAccess.permission()
         if (permission == LocationPermission.DENIED) return ResultMapper.local(VerificationReason.LOCATION_PERMISSION_DENIED)
         if (!deps.locationAccess.isLocationEnabled()) return ResultMapper.local(VerificationReason.LOCATION_SERVICES_DISABLED)
 
         val device = deps.deviceInfo.snapshot()
         val installId = deps.installIdStore.installId()
-        val challenge = when (val r = api.createChallenge(ChallengeRequest(device.appId, installId, config.verificationLevel))) {
+        val challengeRequest = ChallengeRequest(
+            appId = device.appId,
+            installId = installId,
+            verificationLevel = config.verificationLevel,
+            context = options.context,
+            subject = options.subject,
+        )
+        val challenge = when (val r = api.createChallenge(challengeRequest)) {
             is ApiResult.Success -> r.value
             is ApiResult.Failure -> return ResultMapper.local(r.reason)
         }

@@ -37,10 +37,16 @@ struct APIClient: Sendable {
     }
 
     /// `POST /v1/challenges`, with up to 2 retries on connection error, timeout or 5xx.
+    ///
+    /// `400 context_required` (the tenant requires `VerificationOptions.context` and none was sent) is an
+    /// integration error → CONFIGURATION_INVALID.
     func requestChallenge(_ body: ChallengeRequestBody) async throws -> Challenge {
         let data = try encode(body)
         let response = try await post("challenges", body: data, retryDelays: retryDelays)
         guard (200...299).contains(response.statusCode) else {
+            if response.statusCode == 400, errorCode(of: response) == "context_required" {
+                throw FlowFailure(.configurationInvalid)
+            }
             throw failure(forStatus: response.statusCode)
         }
         guard let decoded = try? JSONDecoder().decode(ChallengeResponseBody.self, from: response.body),
@@ -73,15 +79,18 @@ struct APIClient: Sendable {
         if (200...299).contains(response.statusCode) {
             return .registered
         }
-        if response.statusCode == 400,
-           let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: response.body),
-           envelope.error?.code == "attestation_invalid" {
+        if response.statusCode == 400, errorCode(of: response) == "attestation_invalid" {
             return .attestationInvalid
         }
         throw failure(forStatus: response.statusCode)
     }
 
     // MARK: - Internals
+
+    /// `error.code` of a `{ "error": { "code": … } }` body, if it has one.
+    private func errorCode(of response: HTTPResponse) -> String? {
+        (try? JSONDecoder().decode(ErrorEnvelope.self, from: response.body))?.error?.code
+    }
 
     private func encode<T: Encodable>(_ value: T) throws -> Data {
         do {

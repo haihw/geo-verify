@@ -5,7 +5,8 @@ enum SDKInfo {
     static let name = "geoverify-ios"
     static let version = "0.1.0"
     static let platform = "ios"
-    static let schemaVersion = "1.0"
+    /// Evidence schema. 1.1 adds the optional `device_check` section; the backend accepts every 1.x (protocol §11).
+    static let schemaVersion = "1.1"
 
     /// `X-GeoVerify-SDK` header value.
     static let sdkHeader = "ios/\(version)"

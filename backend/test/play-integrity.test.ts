@@ -17,7 +17,7 @@ const payload = (patch: (p: any) => void = () => {}): PlayIntegrityPayload => {
 };
 
 test('Play Integrity: recognised app on a certified device is valid with device tier', () => {
-  assert.deepEqual(evaluatePlayIntegrity(payload(), expect), { status: 'valid', provider: 'play_integrity', deviceTier: 'device' });
+  assert.deepEqual(evaluatePlayIntegrity(payload(), expect), { status: 'valid', provider: 'play_integrity', deviceTier: 'device', play: { licensing: 'LICENSED' } });
   const strong = evaluatePlayIntegrity(payload((p) => p.deviceIntegrity.deviceRecognitionVerdict.unshift('MEETS_STRONG_INTEGRITY')), expect);
   assert.equal(strong.status === 'valid' && strong.deviceTier, 'strong');
   const none = evaluatePlayIntegrity(payload((p) => { p.deviceIntegrity = {}; }), expect);
@@ -42,7 +42,22 @@ for (const [name, patch, exp, detail] of invalid) {
 
 test('Play Integrity: UNEVALUATED app is missing evidence, not fraud, and keeps the device tier', () => {
   const r = evaluatePlayIntegrity(payload((p) => { p.appIntegrity = { appRecognitionVerdict: 'UNEVALUATED' }; p.deviceIntegrity = { deviceRecognitionVerdict: ['MEETS_BASIC_INTEGRITY'] }; }), expect);
-  assert.deepEqual(r, { status: 'unavailable', provider: 'play_integrity', reason: 'app_unevaluated', deviceTier: 'basic' });
+  assert.deepEqual(r, { status: 'unavailable', provider: 'play_integrity', reason: 'app_unevaluated', deviceTier: 'basic', play: { licensing: 'LICENSED' } });
+});
+
+test('Play Integrity: environment, activity and licensing verdicts are kept for the risk engine (T7)', () => {
+  const r = evaluatePlayIntegrity(payload((p) => {
+    p.deviceIntegrity.recentDeviceActivity = { deviceActivityLevel: 'LEVEL_4' };
+    p.environmentDetails = { playProtectVerdict: 'HIGH_RISK', appAccessRiskVerdict: { appsDetected: ['KNOWN_INSTALLED', 'UNKNOWN_CONTROLLING', 42] } };
+    p.accountDetails.appLicensingVerdict = 'UNLICENSED';
+  }), expect);
+  assert.equal(r.status, 'valid');
+  assert.deepEqual(r.status === 'valid' && r.play, {
+    activityLevel: 'LEVEL_4', playProtect: 'HIGH_RISK', appsDetected: ['KNOWN_INSTALLED', 'UNKNOWN_CONTROLLING'], licensing: 'UNLICENSED',
+  });
+  // Absent fields stay absent.
+  const bare = evaluatePlayIntegrity(payload((p) => { delete p.accountDetails; }), expect);
+  assert.deepEqual(bare, { status: 'valid', provider: 'play_integrity', deviceTier: 'device' });
 });
 
 test('Google API decoder: OAuth JWT bearer flow, then decodeIntegrityToken', async () => {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#FFFAFAFA</color>
+    <color name="accent">#FF1565C0</color>
+    <color name="verified">#FF1B7F3B</color>
+    <color name="suspicious">#FFB45309</color>
+    <color name="rejected">#FFC62828</color>
+    <color name="neutral">#FF424242</color>
+</resources>

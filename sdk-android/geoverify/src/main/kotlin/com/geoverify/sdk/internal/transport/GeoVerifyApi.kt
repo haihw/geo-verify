@@ -24,7 +24,8 @@ internal fun interface Backoff {
  * - 429 is not retried → `RATE_LIMITED`;
  * - exhausted connection errors → `NETWORK_UNAVAILABLE`, exhausted 5xx → `SERVICE_UNAVAILABLE`;
  * - an undecodable success body → `INTERNAL_ERROR`; 401/403 (client key or app not accepted) →
- *   `CONFIGURATION_INVALID`; any other 4xx → `INTERNAL_ERROR`.
+ *   `CONFIGURATION_INVALID`; a challenge `400` with error code `context_required` (the tenant requires a
+ *   `context` and none was sent) → `CONFIGURATION_INVALID`; any other 4xx → `INTERNAL_ERROR`.
  */
 internal class GeoVerifyApi(
     private val baseUrl: String,
@@ -36,16 +37,35 @@ internal class GeoVerifyApi(
         const val CHALLENGES_PATH: String = "/v1/challenges"
         const val VERIFICATIONS_PATH: String = "/v1/verifications"
         val RETRY_BACKOFF_MS: List<Long> = listOf(500, 1_000)
+
+        /** `error.code` of a challenge `400` when the tenant requires a `context` and the request had none. */
+        const val CONTEXT_REQUIRED_ERROR: String = "context_required"
     }
 
     suspend fun createChallenge(request: ChallengeRequest): ApiResult<Challenge> =
-        call(CHALLENGES_PATH, request.toJsonBytes()) { Challenge.parse(it) }
+        call(CHALLENGES_PATH, request.toJsonBytes(), ::challengeClientError) { Challenge.parse(it) }
 
     /** [body] is sent unchanged on every attempt. */
     suspend fun submitVerification(body: ByteArray): ApiResult<VerificationResponse> =
         call(VERIFICATIONS_PATH, body) { VerificationResponse.parse(it) }
 
-    private suspend fun <T> call(path: String, body: ByteArray, decode: (ByteArray) -> T): ApiResult<T> {
+    /** A missing required context is an integration error, like a refused client key, not an SDK bug. */
+    private fun challengeClientError(response: HttpResponse): VerificationReason? =
+        if (response.status == 400 && parseErrorCode(response.body) == CONTEXT_REQUIRED_ERROR) {
+            VerificationReason.CONFIGURATION_INVALID
+        } else {
+            null
+        }
+
+    /**
+     * [clientError] may map a 4xx (other than 401/403/429) to a specific reason; null keeps `INTERNAL_ERROR`.
+     */
+    private suspend fun <T> call(
+        path: String,
+        body: ByteArray,
+        clientError: (HttpResponse) -> VerificationReason? = { null },
+        decode: (ByteArray) -> T,
+    ): ApiResult<T> {
         val request = HttpRequest(url = baseUrl + path, headers = headers(), body = body)
         var attempt = 0
         while (true) {
@@ -65,12 +85,16 @@ internal class GeoVerifyApi(
             return when (outcome) {
                 Attempt.ConnectionError -> ApiResult.Failure(VerificationReason.NETWORK_UNAVAILABLE)
                 Attempt.Fatal -> ApiResult.Failure(VerificationReason.INTERNAL_ERROR)
-                is Attempt.Response -> interpret(outcome.response, decode)
+                is Attempt.Response -> interpret(outcome.response, clientError, decode)
             }
         }
     }
 
-    private suspend fun <T> interpret(response: HttpResponse, decode: (ByteArray) -> T): ApiResult<T> =
+    private suspend fun <T> interpret(
+        response: HttpResponse,
+        clientError: (HttpResponse) -> VerificationReason?,
+        decode: (ByteArray) -> T,
+    ): ApiResult<T> =
         when (response.status) {
             in 200..299 -> catchingFailures({ ApiResult.Failure(VerificationReason.INTERNAL_ERROR) }) {
                 ApiResult.Success(decode(response.body))
@@ -78,7 +102,7 @@ internal class GeoVerifyApi(
             429 -> ApiResult.Failure(VerificationReason.RATE_LIMITED)
             401, 403 -> ApiResult.Failure(VerificationReason.CONFIGURATION_INVALID)
             in 500..599 -> ApiResult.Failure(VerificationReason.SERVICE_UNAVAILABLE)
-            else -> ApiResult.Failure(VerificationReason.INTERNAL_ERROR)
+            else -> ApiResult.Failure(clientError(response) ?: VerificationReason.INTERNAL_ERROR)
         }
 
     private fun headers(): Map<String, String> = linkedMapOf(

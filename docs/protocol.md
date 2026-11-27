@@ -101,7 +101,9 @@ Headers: `X-GeoVerify-Client-Key`.
   "app_id": "com.example.app",
   "install_id": "4f9c2b8e-3a51-4d0e-9a57-2f1b0c7d5e61",
   "sdk_version": "0.1.0",
-  "verification_level": "standard"
+  "verification_level": "standard",
+  "context": "sess_9f2c7d1e",
+  "subject": "u_Jk3xWc1Zs8n4Q"
 }
 ```
 
@@ -111,7 +113,9 @@ Headers: `X-GeoVerify-Client-Key`.
 | `platform` | `ios` or `android`; must be allowed for the tenant |
 | `app_id` | iOS bundle ID / Android package name; must be registered for the tenant |
 | `install_id` | Random UUID the SDK generates once per install and keeps (Keychain / no-backup storage). Not a hardware identifier |
-| `verification_level` | `standard` or `high`. **Can only raise** the tenant's configured minimum; the effective level is `max(requested, tenant_minimum)` |
+| `verification_level` | `standard` or `high`. **Can only raise** the configured minimum; the effective level is `max(requested, tenant minimumLevel, app minimumLevel)`. It is the `lvl` claim of the decision token, which the customer's backend checks |
+| `context` | Optional, verification challenges only. A one-time value the **customer's backend** issued for the user's session, passed through the app. Echoed as the `ctx` claim. 1–128 characters of `A–Z a–z 0–9 . _ ~ : -`. Opaque to GeoVerify |
+| `subject` | Optional, verification challenges only. A stable, opaque handle of the customer's account (e.g. `base64url(HMAC-SHA256(key, user_id))`), never a raw identifier. Echoed as `subj`; the backend also keeps verification history and attestation state per subject (docs/privacy.md). Same format as `context` |
 
 `201 Created`:
 
@@ -127,7 +131,8 @@ Headers: `X-GeoVerify-Client-Key`.
     "location": { "desired_accuracy_m": 100, "timeout_ms": 8000, "max_fix_age_ms": 30000, "max_fixes": 3 },
     "motion":   { "enabled": true, "window_ms": 1000, "sample_rate_hz": 50 },
     "network":  { "enabled": true },
-    "integrity_checks": { "enabled": true }
+    "integrity_checks": { "enabled": true },
+    "device_check": { "enabled": false }
   }
 }
 ```
@@ -136,8 +141,14 @@ Headers: `X-GeoVerify-Client-Key`.
   defaults for this verification. Operators can tighten collection without an app release.
 - `policy.attestation`: `required`, `preferred` or `disabled`. With `disabled` the SDK
   sends `provider: "none"`, `unavailable_reason: "disabled_by_policy"`.
+- `policy.device_check` (added with schema 1.1): `true` only for iOS apps whose tenant configuration
+  opts into DeviceCheck device flags. The SDK then adds a `device_check` section to the evidence
+  (§6.3). Absent or malformed means disabled; Android ignores it.
 - A challenge is **single use** and expires after `expires_at_ms` (server clock, default 120 s).
-- Errors: `400 invalid_request`, `401 invalid_client_key`, `403 app_not_allowed`, `429 rate_limited`.
+- Errors: `400 invalid_request`, `400 context_required` (the tenant has `requireContext` and the
+  verification challenge has no `context`; the SDKs report `CONFIGURATION_INVALID`),
+  `401 invalid_client_key`, `403 app_not_allowed`, `429 rate_limited` (per IP or IPv6 /64, per
+  install ID, and an optional tenant-wide valve).
 
 ## 5. `POST /v1/attestations/apple` (App Attest key registration)
 
@@ -164,7 +175,7 @@ The backend verifies, per Apple's documentation:
 `400 attestation_invalid` → the SDK discards the key and generates a new one next time.
 The challenge is consumed whatever the outcome.
 
-## 6. Evidence document (schema 1.0)
+## 6. Evidence document (schema 1.1)
 
 Formal definition: [`schema/evidence-v1.schema.json`](../schema/evidence-v1.schema.json).
 Samples: `test-vectors/evidence/`.
@@ -215,7 +226,7 @@ Samples: `test-vectors/evidence/`.
 
 ### Section status
 
-Every evidence section (`location`, `integrity`, `network`, `motion`) has a
+Every evidence section (`location`, `integrity`, `network`, `motion`, `device_check`) has a
 `status`:
 
 | `status` | Meaning |
@@ -288,6 +299,25 @@ Every indicator is **supplementary**: it raises risk, never proves integrity, an
 capable attacker can hide it. Hardware-backed attestation (§7) is the primary
 integrity signal.
 
+### 6.3 DeviceCheck token (schema 1.1, iOS)
+
+Schema 1.1 adds one optional top-level section. The iOS SDK emits `"schema_version": "1.1"`; the
+Android SDK still emits `1.0`, and the backend accepts both (§11).
+
+```json
+"device_check": { "status": "collected", "token": "<DCDevice.current.generateToken(), standard base64>" }
+"device_check": { "status": "unavailable", "reason": "unsupported" }
+"device_check": { "status": "not_requested" }
+```
+
+- Sent only when the challenge policy enables `device_check`. `unsupported` when
+  `DCDevice.current.isSupported` is false (the Simulator); `timeout` after 3 s; `error` otherwise.
+- The token is opaque and Apple-encrypted. The backend forwards it to Apple's DeviceCheck API to
+  read or set the tenant's per-device bits, and never stores or logs it. It is part of the evidence
+  bytes, so the request hash and the App Attest assertion cover it like everything else.
+- A `collected` section without a token, or a token that is not base64 (≤ 16384 characters), is
+  `MALFORMED_EVIDENCE`. A missing token is never negative evidence.
+
 ## 7. `POST /v1/verifications`
 
 Headers: `X-GeoVerify-Client-Key`.
@@ -334,6 +364,7 @@ rejections:
   "decision": "VERIFIED",
   "reasons": [],
   "assurance": "attested",
+  "verification_level": "standard",
   "location": { "latitude": 21.028511, "longitude": 105.854165, "horizontal_accuracy_m": 8.0, "timestamp_ms": 1795700002100 },
   "evaluated_at_ms": 1795700003010,
   "decision_token": "eyJhbGciOiJFZERTQSIsImtpZCI6Ii4uLiJ9.…"
@@ -342,7 +373,10 @@ rejections:
 
 - `decision`: `VERIFIED` · `SUSPICIOUS` · `REJECTED` · `UNABLE_TO_VERIFY`.
 - `reasons`: public reason codes (§8), most severe first. The first one is the primary reason.
-- `assurance`: `attested` (attestation verified server-side) or `unattested`.
+- `assurance`: `attested` (attestation verified server-side) or `unattested`. By default an
+  unattested result is at best `SUSPICIOUS` (`ATTESTATION_UNAVAILABLE`) at `standard`, unless
+  the tenant allows it (policy `unattested: "allow"`), and `UNABLE_TO_VERIFY` at `high`.
+- `verification_level`: the effective level (§4); `null` when the challenge was unknown.
 - `location`: for `VERIFIED` and `SUSPICIOUS`, the fix the decision applies to (the most
   accurate fix within the policy's maximum age; ties go to the newest). `null` otherwise.
   A `VERIFIED` response always has one (no usable fix cannot be verified).
@@ -368,12 +402,23 @@ Protocol errors use `{ "error": { "code": "…", "message": "…" } }`:
   "iat": 1795700003, "exp": 1795700603,
   "chl": "chl_…", "dec": "VERIFIED", "rsn": [],
   "asr": "attested", "plt": "ios", "app": "com.example.app",
+  "lvl": "standard", "ctx": "sess_9f2c7d1e", "subj": "u_Jk3xWc1Zs8n4Q",
   "loc": { "lat": 21.028511, "lon": 105.854165, "acc": 8.0, "ts": 1795700002100 }
 }
 ```
 
+`lvl` is the effective level (`null` if the challenge was unknown); `ctx` and `subj` are the
+challenge's `context` and `subject`, `null` when absent.
+
 The customer backend verifies the signature against `GET /v1/keys` (JWKS), checks
-`aud`, `exp`, and that it has not seen `jti` before. The JWKS is served with
+`aud`, `exp`, and that it has not seen `jti` before. Then, before acting on `dec`:
+
+- `lvl` is the level the action needs. The app chooses the requested level, so a tampered
+  app can ask for `standard`; setting `minimumLevel` on the tenant or app removes the choice.
+- `asr` is `attested` for anything valuable.
+- `ctx` equals the one-time value it issued for this user's session, which it then marks
+  used; `subj` equals the account's handle. Without this, a token produced by someone at the
+  location can be used by another account (docs/threat-model.md T3). The JWKS is served with
 `Cache-Control: public, max-age=300`; a verifier that meets a `kid` it does not have
 refetches the JWKS once, bypassing its cache, before rejecting the token (this is what
 makes key rotation safe).
@@ -405,6 +450,7 @@ string) and not fail on them.
 | `PRECISE_LOCATION_REQUIRED` | UNABLE_TO_VERIFY | Only approximate location was granted, and it is not accurate enough |
 | `LOCATION_ACCURACY_INSUFFICIENT` | UNABLE_TO_VERIFY | Best fix is less accurate than the policy allows |
 | `LOCATION_STALE` | UNABLE_TO_VERIFY | Newest fix is older than the policy allows |
+| `DEVICE_REPUTATION_RISK` | SUSPICIOUS | Apple-sourced device reputation (iOS): the device was flagged through DeviceCheck after an earlier hard-fraud rejection, or its App Attest risk metric is high (many keys attested on it in 30 days) |
 
 SDK-only codes, used for `UNABLE_TO_VERIFY` results produced **without** a server decision
 (no receipt): `SDK_NOT_INITIALIZED`, `CONFIGURATION_INVALID`, `NETWORK_UNAVAILABLE`,
@@ -416,7 +462,8 @@ case the SDK does not contact the backend.
 
 - `GET /v1/verifications/{verification_id}` with `Authorization: Bearer sk_…` →
   the full record: decision, public reasons, `risk_score` (0–100), triggered
-  `signals` (internal rule IDs with dimension and weight), assurance, timestamps.
+  `signals` (internal rule IDs with dimension and weight), assurance,
+  `verification_level`, `context`, `subject`, timestamps.
 - `GET /v1/keys` → JWKS for decision tokens (no auth).
 - `GET /healthz` → `{ "status": "ok" }`.
 

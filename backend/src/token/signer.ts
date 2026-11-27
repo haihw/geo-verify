@@ -18,6 +18,12 @@ export interface DecisionClaims {
   asr: 'attested' | 'unattested';
   plt: string;
   app: string;
+  /** Effective verification level; null when the challenge was unknown. Check it: the client picks the requested level. */
+  lvl: 'standard' | 'high' | null;
+  /** The customer's one-time `context` from the challenge request, or null. */
+  ctx: string | null;
+  /** The customer's account handle (`subject`) from the challenge request, or null. */
+  subj: string | null;
   loc: { lat: number; lon: number; acc: number; ts: number } | null;
 }
 

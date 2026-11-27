@@ -16,10 +16,10 @@ the binding itself changes, which is a protocol version change).
 
 | Suite | Command | Tests |
 |---|---|---|
-| Backend | `cd backend && npm test` | 109 (protocol, schema, rules, decision vectors, App Attest, Play Integrity, HTTP API) |
-| iOS SDK | `swift test --package-path sdk-ios` | 129 + 5 interop (Swift Testing, macOS host, fakes for hardware) |
-| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 128 + 5 interop (JUnit, JVM, fakes for hardware) |
-| SDK ↔ backend interop | `scripts/interop.sh android\|ios\|all` | 5 per platform |
+| Backend | `cd backend && npm test` | 156 (protocol, schema, rules, decision vectors, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config) |
+| iOS SDK | `swift test --package-path sdk-ios` | 159 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
+| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 135 + 6 interop (JUnit, JVM, fakes for hardware) |
+| SDK ↔ backend interop | `scripts/interop.sh android\|ios\|all` | 6 per platform |
 
 The interop tests are skipped unless a backend URL is set. `scripts/interop.sh` starts the
 backend with `backend/config/dev.json` on port 18080 (`GEOVERIFY_INTEROP_PORT`), runs each
@@ -30,7 +30,10 @@ decision token (its Ed25519 signature is checked against `/v1/keys`, and the rec
 `GET /v1/verifications/{id}`). Cases: genuine fix → `VERIFIED`; simulated fix →
 `REJECTED LOCATION_SIMULATED`; approximate only → `UNABLE_TO_VERIFY PRECISE_LOCATION_REQUIRED`;
 root/jailbreak + hooking indicators → not verified, `DEVICE_INTEGRITY_COMPROMISED`;
-`high` level without attestation → `UNABLE_TO_VERIFY ATTESTATION_UNAVAILABLE`.
+`high` level without attestation → `UNABLE_TO_VERIFY ATTESTATION_UNAVAILABLE`; `context` and
+`subject` come back as the token's `ctx` and `subj`. The demo tenant in `dev.json` allows
+unattested results at `standard` (the JVM and simulators cannot attest), which is why the
+genuine fix is `VERIFIED` there; the default policy is covered by the backend tests.
 
 Not covered by any automated suite: real App Attest and Play Integrity tokens, real GPS,
 sensors and network APIs, and the SDKs inside a running app (see the device lab below).
@@ -48,7 +51,7 @@ sensors and network APIs, and the SDKs inside a running app (see the device lab 
 | Location services disabled | ✅ SDK tests; backend `rules.test.ts` |
 | Poor GPS accuracy | ✅ backend `approximate_only_is_unable`, `location.accuracy_insufficient` |
 | Network unavailable | ✅ SDK tests (bounded retries → `NETWORK_UNAVAILABLE`) |
-| Unsupported device capabilities | ✅ attestation `unsupported` → reduced assurance (standard) / `ATTESTATION_UNAVAILABLE` (high) |
+| Unsupported device capabilities | ✅ attestation `unsupported` → at best `SUSPICIOUS` (standard; `VERIFIED` with reduced assurance if the tenant allows it) / `UNABLE_TO_VERIFY` (high); our own provider outage is not held against the device |
 | Background / foreground transitions | 🧪 |
 
 ### Anti-spoofing
@@ -65,7 +68,7 @@ sensors and network APIs, and the SDKs inside a running app (see the device lab 
 | VPN / proxy | ✅ `gps_hanoi_ip_singapore_vpn_is_suspicious`, anonymizer rule |
 | Replay attack | ✅ `api.test.ts` replay, idempotent retry, concurrent submissions, replayed App Attest assertion |
 | Modified device clock | ✅ `wrong_device_clock_alone_is_not_fraud`, `wrong_device_clock_with_vpn_is_suspicious`, `clock.fix_age_mismatch` |
-| Impossible travel | ✅ in-request teleport and cross-request `IMPOSSIBLE_TRAVEL` |
+| Impossible travel | ✅ in-request teleport and cross-request `IMPOSSIBLE_TRAVEL`, also across install IDs of one account (`subject`) |
 | Inconsistent GPS and network location | ✅ `network.ip_location_mismatch` vectors |
 
 ### Cross-platform
@@ -89,14 +92,18 @@ sensors and network APIs, and the SDKs inside a running app (see the device lab 
 | Malformed payload | ✅ 15 schema cases, bad base64, bad envelopes, 413 |
 | Concurrent requests | ✅ concurrent identical and differing submissions on one challenge |
 | Rate limiting | ✅ 429 + `Retry-After`, recovery |
-| Service failure | ✅ IP-intel outage, Play Integrity outage |
+| Service failure | ✅ IP-intel outage, Play Integrity outage, Apple attestation-data and DeviceCheck outages (not fraud) |
+| Device reputation | ✅ `apple-receipt.test.ts` (receipt signature, chain, BER, wrong key/app/type), `apple-device-services.test.ts` (refresh schedule, flag expiry, anti-griefing), `device-reputation.test.ts` (end to end: metric scored on the next verification, flagged device, flag set only with valid App Attest) |
 
 ## Device lab (adversarial environment)
 
 Needed before production, because these behaviours cannot be faked convincingly in unit tests:
 
 1. **Real App Attest**: development and production environments, first-run registration,
-   reinstall (key invalidated), and the server path against Apple's real root CA.
+   reinstall (key invalidated), and the server path against Apple's real root CA. Then the
+   receipt refresh against `data-development.appattest.apple.com` (request body, response
+   encoding, field encodings, the risk metric after several reinstalls) and DeviceCheck
+   query/update with a real token, including "Bit State Not Found" and a reinstall keeping the bit.
 2. **Real Play Integrity**: Play-installed build vs sideloaded vs re-signed; device without
    Google Play services (LocationManager fallback, `play_services_unavailable`).
 3. **Spoofing tools**: mock-location apps, Magisk + hiding modules, Frida, LSPosed GPS

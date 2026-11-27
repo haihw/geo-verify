@@ -4,6 +4,9 @@ import { registerAppAttestKey } from './attestation/verifier.ts';
 import type { Tenant } from './config.ts';
 import { HttpError } from './http/errors.ts';
 import { clientIp, readJson, sendJson } from './http/request.ts';
+import { addressKey } from './ratelimit/keys.ts';
+import type { TokenBucketLimiter } from './ratelimit/token-bucket.ts';
+import { isObject } from './util/json.ts';
 import type { Services } from './services.ts';
 import { VERIFICATION_ID_PATTERN } from './util/ids.ts';
 
@@ -34,10 +37,10 @@ export function createHandler(s: Services): RequestListener {
     throw new HttpError(401, 'invalid_secret_key', 'missing or unknown secret key');
   };
 
-  const limit = (limiter: { take(k: string, now: number): { allowed: boolean; retryAfterMs?: number } }, key: string) => {
+  const limit = (limiter: TokenBucketLimiter, key: string, name: string) => {
     const r = limiter.take(key, s.clock.nowMs());
     if (!r.allowed) {
-      s.metrics.increment('geoverify_rate_limited_total');
+      s.metrics.increment('geoverify_rate_limited_total', { limit: name });
       throw new HttpError(429, 'rate_limited', 'too many requests', { 'retry-after': String(Math.ceil((r.retryAfterMs ?? 1000) / 1000)) });
     }
   };
@@ -46,6 +49,7 @@ export function createHandler(s: Services): RequestListener {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
     const ip = clientIp(req, s.config.server.trustedProxies);
+    const ipKey = addressKey(ip);
     const maxBytes = s.config.server.maxBodyBytes;
 
     if (req.method === 'GET' && path === '/healthz') return sendJson(res, 200, { status: 'ok' });
@@ -59,16 +63,28 @@ export function createHandler(s: Services): RequestListener {
 
     if (req.method === 'POST' && path === '/v1/challenges') {
       const tenant = clientTenant(req);
-      limit(s.limits.challengesPerIp, `ip:${ip ?? 'unknown'}`);
-      limit(s.limits.challengesPerClientKey, `tenant:${tenant.id}`);
-      const response = await s.challengeService.issue(tenant, await readJson(req, maxBytes));
+      limit(s.limits.challengesPerIp, ipKey, 'challenges_per_ip');
+      if (s.limits.challengesPerClientKey) {
+        const r = s.limits.challengesPerClientKey.take(`tenant:${tenant.id}`, s.clock.nowMs());
+        if (!r.allowed) {
+          // Every user of the tenant is now locked out: page someone (docs/threat-model.md T4).
+          s.logger.warn('tenant_challenge_valve_tripped', { tenant: tenant.id });
+          s.metrics.increment('geoverify_rate_limited_total', { limit: 'challenges_per_client_key' });
+          throw new HttpError(429, 'rate_limited', 'too many requests', { 'retry-after': String(Math.ceil(r.retryAfterMs / 1000)) });
+        }
+      }
+      const body = await readJson(req, maxBytes);
+      const installId = isObject(body) ? body['install_id'] : undefined;
+      if (typeof installId === 'string' && installId.length <= 64) limit(s.limits.challengesPerInstall, `install:${tenant.id}:${installId.toLowerCase()}`, 'challenges_per_install');
+      const response = await s.challengeService.issue(tenant, body);
       s.metrics.increment('geoverify_challenges_total');
       return sendJson(res, 201, response);
     }
 
     if (req.method === 'POST' && path === '/v1/attestations/apple') {
       const tenant = clientTenant(req);
-      limit(s.limits.verificationsPerIp, `ip:${ip ?? 'unknown'}`);
+      limit(s.limits.verificationsPerIp, ipKey, 'verifications_per_ip');
+      limit(s.limits.appAttestRegistrationsPerIp, ipKey, 'app_attest_registrations_per_ip');
       const body = await readJson(req, maxBytes);
       try {
         const result = await registerAppAttestKey({ ...s.attestationDeps, challenges: s.challengeStore }, tenant, body);
@@ -85,7 +101,7 @@ export function createHandler(s: Services): RequestListener {
 
     if (req.method === 'POST' && path === '/v1/verifications') {
       const tenant = clientTenant(req);
-      limit(s.limits.verificationsPerIp, `ip:${ip ?? 'unknown'}`);
+      limit(s.limits.verificationsPerIp, ipKey, 'verifications_per_ip');
       const response = await s.verificationService.verify(tenant, await readJson(req, maxBytes), ip);
       return sendJson(res, 200, response);
     }
@@ -100,6 +116,8 @@ export function createHandler(s: Services): RequestListener {
         ...record.response,
         platform: record.platform,
         app_id: record.appId,
+        context: record.context,
+        subject: record.subject,
         risk_score: record.score,
         attestation_provider: record.attestationProvider,
         signals: record.signals.map((sig) => ({ rule: sig.rule, dimension: sig.dimension, action: sig.action, weight: sig.weight, reason: sig.reason, detail: sig.detail ?? null })),

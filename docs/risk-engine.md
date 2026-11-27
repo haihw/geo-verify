@@ -11,7 +11,10 @@ at face value.
 | Evidence document | SDK | It is **not** trusted. Schema-validated, then treated as claims to cross-check |
 | Attestation outcome | Backend's own App Attest / Play Integrity verification | Cryptographic checks against Apple/Google roots and the request hash |
 | IP intelligence | Connection source address → provider | The address comes from the socket (or a trusted proxy), not from the client |
-| History | Previous `VERIFIED` locations for this install, timed by the server clock | Server-side state |
+| History | Previous `VERIFIED` locations for this install and, when the challenge has a `subject`, for that customer account; timed by the server clock | Server-side state. The account handle comes from the customer's backend, so rotating the install ID does not reset it |
+| Attested before | Whether this install (App Attest key registered, or a valid attestation) or account passed attestation in the last 90 days | Server-side state |
+| App Attest risk metric (iOS) | Apple's attestation-data API, from the key's stored receipt | Receipts are fetched from Apple over TLS; CMS signature, chain to Apple Root CA - G3, app ID, key and creation time are checked |
+| DeviceCheck flag (iOS, opt-in) | Apple's DeviceCheck two bits, for the evidence's device token | Read from Apple; set only by this backend after a hard-fraud rejection with a valid App Attest assertion |
 | Server time | Backend clock | Freshness never depends on the device clock |
 | Policy | Tenant config + verification level | Server-side config; a client can raise the level, never lower it |
 
@@ -40,7 +43,14 @@ app, platform or install (`CHALLENGE_INVALID`).
 |---|---|---|---|---|
 | `attestation.invalid` | attestation | reject | APP_INTEGRITY_FAILED | Assertion/token failed verification, wrong binding, counter not increasing, wrong app |
 | `attestation.required_unavailable` | attestation | unable | ATTESTATION_UNAVAILABLE | Policy requires attestation and none could be verified |
+| `attestation.unattested` | attestation | `suspiciousScore` | ATTESTATION_UNAVAILABLE | Policy `preferred` with `unattested: suspicious` (default), no attestation, and not because of our own provider outage |
+| `attestation.downgrade` | attestation | `suspiciousScore` | ATTESTATION_UNAVAILABLE | No attestation from an install or account that attested before (also when the tenant allows unattested results) |
 | `attestation.device_verdict` | attestation | reject (high) · 35/50 (standard) | DEVICE_INTEGRITY_COMPROMISED | Play Integrity device tier below `minimumDeviceTier` |
+| `attestation.risk_metric` | attestation | 30 · 45 above 3× the maximum | DEVICE_REPUTATION_RISK | App Attest risk metric (keys this app attested on the device in 30 days) above `appAttestRiskMetricMax` |
+| `attestation.play_device_activity` | attestation | 30 (LEVEL_4) · 15 (LEVEL_3) | DEVICE_REPUTATION_RISK | Play Integrity recent device activity: unusually many integrity requests (farms, automation) |
+| `attestation.play_protect` | attestation | 25 (HIGH_RISK) · 15 (MEDIUM_RISK) | DEVICE_INTEGRITY_COMPROMISED | Play Protect verdict |
+| `attestation.play_app_access` | attestation | 20 | DEVICE_INTEGRITY_COMPROMISED | An app not installed from Play can control the device (`UNKNOWN_CONTROLLING`) |
+| `attestation.play_licensing` | attestation | 40 | APP_INTEGRITY_FAILED | `requirePlayLicense` and the licensing verdict is `UNLICENSED` (paid apps) |
 | `location.unavailable` | location | unable | LOCATION_PERMISSION_DENIED / LOCATION_SERVICES_DISABLED / LOCATION_UNAVAILABLE | No location collected |
 | `location.simulated` | location | reject (or 60) | LOCATION_SIMULATED | The OS flagged a fix as mock/simulated |
 | `location.stale` | location | unable | LOCATION_STALE | No fix younger than `maxFixAgeMs` |
@@ -50,9 +60,9 @@ app, platform or install (`CHALLENGE_INVALID`).
 | `location.future_fix` | location | 20 | LOCATION_INCONSISTENT | Fix stamped > 5 s after collection |
 | `location.duplicate_fixes` | location | 10 | LOCATION_INCONSISTENT | ≥ 3 bit-identical fixes |
 | `location.implausible_values` | location | 50 (0,0) · 15 (< 1 m accuracy) | LOCATION_INCONSISTENT | Null Island, or impossibly precise accuracy |
-| `integrity.root_or_jailbreak` | device_integrity | 35 | DEVICE_INTEGRITY_COMPROMISED | `root.*` / `jailbreak.*` indicators |
+| `integrity.root_or_jailbreak` | device_integrity | 35 (reject with `compromisedDeviceAction: reject`) | DEVICE_INTEGRITY_COMPROMISED | `root.*` / `jailbreak.*` indicators |
 | `integrity.emulator` | device_integrity | 40 | DEVICE_INTEGRITY_COMPROMISED | `emulator.*` (skipped if `allowEmulators`) |
-| `integrity.hooking` | device_integrity | 50 | DEVICE_INTEGRITY_COMPROMISED | `hooking.*` |
+| `integrity.hooking` | device_integrity | 50 (reject with `compromisedDeviceAction: reject`) | DEVICE_INTEGRITY_COMPROMISED | `hooking.*` |
 | `integrity.debugger` | device_integrity | 20 | DEVICE_INTEGRITY_COMPROMISED | `debugger.*` |
 | `integrity.tamper` | device_integrity | 50 | APP_INTEGRITY_FAILED | `tamper.*` |
 | `network.ip_location_mismatch` | network | 15 (> 1000 km) · 25 (> 5000 km) | NETWORK_LOCATION_MISMATCH | IP geolocation far from the fix, beyond the provider's accuracy radius |
@@ -63,6 +73,7 @@ app, platform or install (`CHALLENGE_INVALID`).
 | `movement.flat_signal` | movement | 25 | SENSOR_INCONSISTENT | Accelerometer and gyroscope variance exactly zero |
 | `movement.stationary_while_moving` | movement | 15 | SENSOR_INCONSISTENT | Device perfectly still while fixes imply > 15 m/s |
 | `history.impossible_travel` | history | 45 | IMPOSSIBLE_TRAVEL | Movement since the last verified location > 340 m/s (server-timed, > 1 km) |
+| `history.device_flagged` | history | 30 | DEVICE_REPUTATION_RISK | The tenant's DeviceCheck bit is set for this device and younger than `expireAfterMonths` (default 6) |
 
 Client-reported `local_anomalies` are recorded but **not** scored: the server recomputes
 everything it relies on.
@@ -74,9 +85,13 @@ everything it relies on.
 | Setting | standard | high |
 |---|---|---|
 | Attestation | preferred | **required** |
+| Unattested result (`unattested`) | `suspicious`: + `suspiciousScore`, so at best SUSPICIOUS | n/a (required) |
+| Root, jailbreak, hooking (`compromisedDeviceAction`) | `score` | `score` (already ≥ `suspiciousScore`) |
+| Play licensing (`requirePlayLicense`) | off | off |
 | Max accuracy | 500 m | 100 m |
 | Max fix age | 60 s | 15 s |
 | Play Integrity tier below `device` | +35 / +50 | **reject** |
+| App Attest risk metric maximum (`appAttestRiskMetricMax`) | 10 | 5 |
 | Suspicious / reject score | 30 / 80 | 25 / 70 |
 | SDK collection: desired accuracy, timeout, fixes | 100 m, 8 s, 3 | 30 m, 10 s, 5 |
 | SDK collection: motion window | 1.0 s @ 50 Hz | 1.5 s @ 50 Hz |
@@ -86,15 +101,36 @@ changes device behaviour on the next verification, with no app release.
 
 ## Design choices worth knowing
 
-- **Missing evidence is never fraud.** Every unavailable dimension is skipped, or becomes
-  `UNABLE_TO_VERIFY` when the policy needs it. A Google outage under the `high` level makes
-  Android requests unverifiable; it does not reject them.
-- **Client integrity indicators never reject alone.** Jailbreak/root checks have false
-  positives and are trivially hidden. Hardware attestation is the hard signal.
+- **Missing evidence is never fraud, but it is never better than failing either.** Every
+  unavailable dimension is skipped, or becomes `UNABLE_TO_VERIFY` when the policy needs it. A
+  Google outage under the `high` level makes Android requests unverifiable; it does not reject
+  them. Missing *attestation* is special: anyone holding the public client key can fabricate
+  evidence and claim the device cannot attest, so at `standard` an unattested result is capped
+  at SUSPICIOUS (`attestation.unattested`) unless the tenant sets `unattested: allow`, and an
+  install or account that attested before and stops is always SUSPICIOUS at best
+  (`attestation.downgrade`). Neither ever rejects. Our own outages (Google unreachable) do not
+  count against the device.
+- **Client integrity indicators reject only by opt-in.** Jailbreak/root checks have false
+  positives and are trivially hidden; hardware attestation is the hard signal. App Attest does
+  not see a jailbroken OS, though, so a tenant that accepts no such device can set
+  `compromisedDeviceAction: reject`.
 - **IP vs. GPS never rejects alone.** Carrier routing, VPNs and corporate egress all
   produce honest mismatches. Combined with other anomalies it can reach SUSPICIOUS.
-- **History only stores VERIFIED locations**, rounded to ~110 m, the last 5 per install,
-  for 24 h by default. A spoofed location does not poison the next genuine one.
+- **Device reputation never rejects alone.** A high App Attest risk metric or a DeviceCheck
+  flag reaches SUSPICIOUS (30–45 points); it takes other evidence to reject. Both only add risk:
+  a missing metric (first verification with a key, Apple unreachable) or a withheld DeviceCheck
+  token changes nothing, so a client can suppress them but never use them to look cleaner.
+  - The risk metric is scored from the previous receipt refresh: the backend refreshes lazily,
+    in the background, at most daily per key, so a key's first verification has no metric. Our own
+    key resets (a lost key store) make the SDK attest new keys and raise the metric too; keep the
+    key store durable.
+  - The DeviceCheck flag is set only when the decision is REJECTED, App Attest verified the
+    request, and one of `flagOnRules` fired (default `location.simulated`, `integrity.hooking`,
+    `integrity.tamper`; a jailbreak alone does not flag). Requiring the genuine app on that device
+    is what stops anyone from flagging somebody else's device. Apple's bits survive reinstalls,
+    which is the point: reinstall-and-retry no longer starts from a clean slate.
+- **History only stores VERIFIED locations**, rounded to ~110 m, the last 5 per install and
+  per account (`subject`), for 24 h by default. A spoofed location does not poison the next genuine one.
 - **Thresholds are first guesses.** Weights and cut-offs need calibration against labelled
   real-device data before production; track false positives per rule
   (`GET /v1/verifications/{id}` exposes the triggered rules).

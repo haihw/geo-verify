@@ -49,7 +49,8 @@ struct BackendInteropTests {
     func verify(
         level: VerificationLevel = .standard,
         location: LiveLocationCollector = LiveLocationCollector(),
-        indicators: [String] = []
+        indicators: [String] = [],
+        options: VerificationOptions = VerificationOptions(timeout: 15)
     ) async throws -> VerificationResult {
         let backend = try #require(interopBackendURL)
         let configuration = try #require(ResolvedConfiguration(GeoVerifyConfiguration(
@@ -63,6 +64,8 @@ struct BackendInteropTests {
             integrity: FakeIntegrityCollector(indicators: indicators),
             network: FakeNetworkCollector(),
             motion: FakeMotionCollector(),
+            // Like App Attest: unsupported, since a real DeviceCheck token needs hardware and Apple's servers.
+            deviceCheck: DeviceCheckCollector(provider: FakeDeviceTokenProvider(supported: false)),
             attestation: AppAttestProvider(service: attestService, keyStore: InMemoryKeyStore()),
             device: FakeDeviceInfo(),
             clock: .system,
@@ -71,7 +74,7 @@ struct BackendInteropTests {
         let orchestrator = VerificationOrchestrator(
             configuration: configuration, dependencies: dependencies, submissionLock: AsyncSerialLock()
         )
-        return await orchestrator.verify(options: VerificationOptions(timeout: 15))
+        return await orchestrator.verify(options: options)
     }
 
     @Test("A genuine fix is verified; the decision token and the server-to-server record check out")
@@ -91,6 +94,17 @@ struct BackendInteropTests {
 
         let record = try await getJSON("/v1/verifications/\(location.receipt.verificationId)", bearer: Self.secretKey)
         #expect(record["decision"] as? String == "VERIFIED")
+    }
+
+    @Test("context and subject are echoed in the signed decision token as ctx and subj")
+    func contextAndSubjectEchoed() async throws {
+        let context = "ctx-" + UUID().uuidString
+        let result = try await verify(options: VerificationOptions(timeout: 15, context: context, subject: "subj-interop-1"))
+        // Any server decision carries a token; the echo is what is under test, not the verdict.
+        let receipt = try #require(result.receipt, "expected a server decision, got \(result)")
+        let claims = try await verifyToken(receipt.decisionToken)
+        #expect(claims["ctx"] as? String == context)
+        #expect(claims["subj"] as? String == "subj-interop-1")
     }
 
     @Test("A simulated fix is rejected")

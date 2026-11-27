@@ -1,6 +1,7 @@
 import Foundation
 
-// Evidence document, schema 1.0 (protocol §6, schema/evidence-v1.schema.json).
+// Evidence document, schema 1.1 (protocol §6, schema/evidence-v1.schema.json). 1.1 only adds the
+// optional `device_check` section (protocol §11: a minor bump only adds optional fields).
 //
 // Encoding rules:
 // - keys are snake_case;
@@ -238,6 +239,58 @@ struct MotionEvidence: Encodable, Sendable, Equatable {
     }
 }
 
+/// `device_check` (schema 1.1): a fresh DeviceCheck device token (`DCDevice.generateToken`), sent only when the
+/// challenge policy asks for it. The backend forwards it to Apple to read and set the device's two DeviceCheck
+/// bits. It is opaque and Apple-encrypted, not an identifier the backend can read.
+///
+/// The token is encoded as standard base64 (`Data.base64EncodedString()`), not base64url. It is never logged:
+/// `description`, `debugDescription` and reflection redact it.
+struct DeviceCheckEvidence: Encodable, Sendable, Equatable {
+    var status: SectionStatus
+    var reason: EvidenceReason?
+    /// The raw token. Empty unless `status` is `collected`.
+    var token = Data()
+
+    static let notRequested = DeviceCheckEvidence(status: .notRequested, reason: nil)
+    static func unavailable(_ reason: EvidenceReason) -> DeviceCheckEvidence {
+        DeviceCheckEvidence(status: .unavailable, reason: reason)
+    }
+    static func collected(_ token: Data) -> DeviceCheckEvidence {
+        DeviceCheckEvidence(status: .collected, reason: nil, token: token)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case status, reason, token
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(status, forKey: .status)
+        switch status {
+        case .collected: try c.encode(token.base64EncodedString(), forKey: .token)
+        case .unavailable: try c.encode(reason, forKey: .reason)
+        case .notRequested: break
+        }
+    }
+}
+
+extension DeviceCheckEvidence: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    var description: String {
+        switch status {
+        case .collected: "device_check(collected, token: <redacted, \(token.count) bytes>)"
+        case .unavailable: "device_check(unavailable, reason: \(reason?.rawValue ?? "nil"))"
+        case .notRequested: "device_check(not_requested)"
+        }
+    }
+
+    var debugDescription: String { description }
+
+    /// Keeps `dump` and other reflection-based output from printing the token's bytes.
+    var customMirror: Mirror {
+        Mirror(self, children: ["status": status, "reason": reason as Any, "token": "<redacted>"], displayStyle: .struct)
+    }
+}
+
 struct SDKDescriptor: Encodable, Sendable, Equatable {
     var name: String
     var version: String
@@ -298,6 +351,7 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
     var integrity: IntegrityEvidence
     var network: NetworkEvidence
     var motion: MotionEvidence
+    var deviceCheck: DeviceCheckEvidence
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -306,6 +360,7 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
         case collectedAtMs = "collected_at_ms"
         case collectionDurationMs = "collection_duration_ms"
         case location, integrity, network, motion
+        case deviceCheck = "device_check"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -322,5 +377,6 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
         try c.encode(integrity, forKey: .integrity)
         try c.encode(network, forKey: .network)
         try c.encode(motion, forKey: .motion)
+        try c.encode(deviceCheck, forKey: .deviceCheck)
     }
 }

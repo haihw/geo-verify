@@ -1,7 +1,7 @@
 import { CHALLENGE_ID_PATTERN } from '../util/ids.ts';
 import { isObject, type JsonObject } from '../util/json.ts';
 import type {
-  ConnectionType, Evidence, Fix, FixProvider, IntegritySection, LocationPermission, LocationSection,
+  ConnectionType, DeviceCheckSection, Evidence, Fix, FixProvider, IntegritySection, LocationPermission, LocationSection,
   MotionSection, NetworkSection, SectionStatus, UnavailableReason,
 } from './model.ts';
 
@@ -22,6 +22,8 @@ const ANOMALY = /^[a-z_]{1,48}$/;
 const INSTALL_ID = /^[0-9a-fA-F-]{36}$/;
 const SCHEMA_VERSION = /^1\.[0-9]+$/;
 const MAX_FIXES = 20;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const MAX_DEVICE_TOKEN = 16_384;
 
 interface NumberRule { min?: number; max?: number; exclusiveMin?: number; exclusiveMax?: number; integer?: boolean }
 
@@ -160,6 +162,7 @@ export function parseEvidence(bytes: Uint8Array): ParseResult {
   const integrity = readIntegrity(r, r.object(raw, 'integrity', 'integrity', false));
   const network = readNetwork(r, r.object(raw, 'network', 'network', false));
   const motion = readMotion(r, r.object(raw, 'motion', 'motion', false));
+  const deviceCheck = readDeviceCheck(r, r.object(raw, 'device_check', 'device_check', false));
 
   if (r.issues.length > 0 || !schemaVersion || !challengeId || !platform || collectedAtMs === null) {
     return { ok: false, issues: r.issues.length > 0 ? r.issues : ['evidence: incomplete'] };
@@ -168,7 +171,7 @@ export function parseEvidence(bytes: Uint8Array): ParseResult {
     ok: true,
     evidence: {
       schemaVersion, challengeId, platform, sdk, app, device,
-      collectedAtMs, collectionDurationMs, location, integrity, network, motion,
+      collectedAtMs, collectionDurationMs, location, integrity, network, motion, deviceCheck,
     },
   };
 }
@@ -260,4 +263,12 @@ function readMotion(r: Reader, obj: JsonObject | null): MotionSection {
     gyroMagnitudeMean: stat('gyro_magnitude_mean'),
     gyroMagnitudeStddev: stat('gyro_magnitude_stddev'),
   };
+}
+
+function readDeviceCheck(r: Reader, obj: JsonObject | null): DeviceCheckSection {
+  if (!obj) return { status: 'not_requested', reason: null, token: null };
+  const { status, reason } = r.status(obj, 'device_check');
+  if (status !== 'collected') return { status, reason, token: null };
+  const token = r.string(obj, 'token', 'device_check.token', { required: true, max: MAX_DEVICE_TOKEN, pattern: BASE64 });
+  return { status, reason, token: token && token.length <= MAX_DEVICE_TOKEN && BASE64.test(token) ? token : null };
 }

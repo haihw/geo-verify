@@ -1,5 +1,5 @@
 {
-  "description": "Expected backend decisions for the sample evidence in evidence/. 'context' is what the backend knows besides the evidence: server time, the verified attestation outcome, IP intelligence for the connection, and this device's previous verified locations. Consumed by backend/test/decision-vectors.test.ts. reasons_exact compares the full public reason list; reasons_include only requires those codes.",
+  "description": "Expected backend decisions for the sample evidence in evidence/. 'context' is what the backend knows besides the evidence: server time, the verified attestation outcome, IP intelligence for the connection, this device's previous verified locations, whether this install or account attested before (previously_attested), and any tenant policy_overrides (backend config names). Consumed by backend/test/decision-vectors.test.ts. reasons_exact compares the full public reason list; reasons_include only requires those codes.",
   "cases": [
     {
       "name": "ios_valid_attested",
@@ -18,10 +18,32 @@
       "expected": { "decision": "VERIFIED", "reasons_exact": [], "assurance": "attested" }
     },
     {
-      "name": "ios_unattested_standard_level_is_verified_with_reduced_assurance",
+      "name": "ios_unattested_standard_level_is_suspicious",
       "evidence": "evidence/ios-valid.json",
       "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
         "attestation": { "status": "unavailable", "reason": "unsupported" }, "ip_intel": null },
+      "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["ATTESTATION_UNAVAILABLE"], "assurance": "unattested" }
+    },
+    {
+      "name": "ios_unattested_standard_level_tenant_allows_is_verified_with_reduced_assurance",
+      "evidence": "evidence/ios-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000, "policy_overrides": { "unattested": "allow" },
+        "attestation": { "status": "unavailable", "reason": "unsupported" }, "ip_intel": null },
+      "expected": { "decision": "VERIFIED", "reasons_exact": [], "assurance": "unattested" }
+    },
+    {
+      "name": "unattested_after_attesting_before_is_suspicious_even_when_allowed",
+      "evidence": "evidence/ios-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000, "policy_overrides": { "unattested": "allow" },
+        "previously_attested": true,
+        "attestation": { "status": "unavailable", "reason": "unsupported" }, "ip_intel": null },
+      "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["ATTESTATION_UNAVAILABLE"], "assurance": "unattested" }
+    },
+    {
+      "name": "attestation_provider_outage_at_standard_is_not_held_against_the_device",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "unavailable", "provider": "play_integrity", "reason": "decoder_unavailable" }, "ip_intel": null },
       "expected": { "decision": "VERIFIED", "reasons_exact": [], "assurance": "unattested" }
     },
     {
@@ -51,6 +73,13 @@
       "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
         "attestation": { "status": "valid", "provider": "apple_app_attest" }, "ip_intel": null },
       "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["DEVICE_INTEGRITY_COMPROMISED"] }
+    },
+    {
+      "name": "ios_jailbreak_indicators_are_rejected_when_the_tenant_opts_in",
+      "evidence": "evidence/ios-jailbroken.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000, "policy_overrides": { "compromisedDeviceAction": "reject" },
+        "attestation": { "status": "valid", "provider": "apple_app_attest" }, "ip_intel": null },
+      "expected": { "decision": "REJECTED", "reasons_exact": ["DEVICE_INTEGRITY_COMPROMISED"] }
     },
     {
       "name": "permission_denied_is_unable",
@@ -133,6 +162,28 @@
         "attestation": { "status": "valid", "provider": "apple_app_attest" },
         "ip_intel": { "country": "VN", "latitude": 21.03, "longitude": 105.85, "accuracy_radius_km": 50, "anonymizer": "vpn" } },
       "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["CLOCK_INCONSISTENT", "ANONYMIZING_NETWORK"] }
+    },
+    {
+      "name": "play_integrity_farm_level_activity_is_suspicious",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device", "play": { "activity_level": "LEVEL_4" } }, "ip_intel": null },
+      "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["DEVICE_REPUTATION_RISK"], "assurance": "attested" }
+    },
+    {
+      "name": "play_protect_high_risk_and_remote_control_app_is_suspicious",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device",
+          "play": { "play_protect": "HIGH_RISK", "apps_detected": ["KNOWN_INSTALLED", "UNKNOWN_CONTROLLING"] } }, "ip_intel": null },
+      "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["DEVICE_INTEGRITY_COMPROMISED"] }
+    },
+    {
+      "name": "play_protect_medium_risk_alone_is_not_fraud",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device", "play": { "play_protect": "MEDIUM_RISK", "licensing": "UNLICENSED" } }, "ip_intel": null },
+      "expected": { "decision": "VERIFIED", "reasons_exact": [] }
     }
   ]
 }

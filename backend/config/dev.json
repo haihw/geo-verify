@@ -1,10 +1,10 @@
 {
-  "_comment": "Local development only. pk_/sk_ keys here are throwaway test credentials (the sk_ value is stored as a SHA-256 hash: sk_test_localdev_only). Never reuse them, and never put real secrets in this file.",
+  "_comment": "Local development only. pk_/sk_ keys here are throwaway test credentials (the sk_ value is stored as a SHA-256 hash: sk_test_localdev_only). Never reuse them, and never put real secrets in this file. The demo tenant allows unattested results at standard because simulators, emulators and the JVM cannot attest; production tenants should not (docs/threat-model.md T1).",
   "server": { "host": "127.0.0.1", "port": 8080, "trustedProxies": [], "maxBodyBytes": 65536, "metricsEnabled": true },
   "challengeTtlMs": 120000,
   "decisionTokenTtlSeconds": 600,
   "retention": { "historyMs": 86400000, "verificationRecordsMs": 86400000 },
-  "rateLimits": { "challengesPerMinutePerIp": 60, "challengesPerMinutePerClientKey": 600, "verificationsPerMinutePerIp": 60 },
+  "rateLimits": { "challengesPerMinutePerIp": 60, "challengesPerMinutePerInstall": 20, "verificationsPerMinutePerIp": 60, "appAttestRegistrationsPerDayPerIp": 200 },
   "ipIntel": {
     "provider": "static",
     "ranges": [
@@ -24,7 +24,7 @@
         { "platform": "ios", "appId": "com.example.geoapp", "apple": { "teamId": "ABCDE12345", "environment": "development" } },
         { "platform": "android", "appId": "com.example.geoapp", "android": { "certificateSha256Digests": [] } }
       ],
-      "policyOverrides": {}
+      "policyOverrides": { "standard": { "unattested": "allow" } }
     }
   ]
 }

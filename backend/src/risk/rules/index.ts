@@ -1,7 +1,10 @@
 import type { Rule } from '../context.ts';
-import { attestationInvalid, attestationRequired, deviceVerdict } from './attestation.ts';
+import {
+  attestationDowngrade, attestationInvalid, attestationRequired, attestationRiskMetric, attestationUnattested, deviceVerdict,
+  playAppAccessRisk, playDeviceActivity, playLicensing, playProtect,
+} from './attestation.ts';
 import { clockSkew, fixAgeMismatch } from './clock.ts';
-import { impossibleTravel } from './history.ts';
+import { deviceFlagged, impossibleTravel } from './history.ts';
 import { appTampering, debuggerAttached, emulator, hooking, rootOrJailbreak } from './integrity.ts';
 import {
   locationAccuracy, locationDuplicateFixes, locationFutureFix, locationImplausibleValues, locationSimulated,
@@ -15,12 +18,13 @@ import { anonymizingNetwork, ipLocationMismatch, timezoneMismatch } from './netw
  * so reason lists are deterministic.
  */
 export const DEFAULT_RULES: readonly Rule[] = [
-  attestationInvalid, attestationRequired, deviceVerdict,
+  attestationInvalid, attestationRequired, attestationUnattested, attestationDowngrade, deviceVerdict, attestationRiskMetric,
+  playDeviceActivity, playProtect, playAppAccessRisk, playLicensing,
   locationUnavailable, locationSimulated, locationStale, locationAccuracy, locationTeleport,
   locationTimeRegression, locationFutureFix, locationDuplicateFixes, locationImplausibleValues,
   rootOrJailbreak, emulator, hooking, debuggerAttached, appTampering,
   ipLocationMismatch, anonymizingNetwork, timezoneMismatch,
   clockSkew, fixAgeMismatch,
   flatSensorSignal, stationaryWhileMoving,
-  impossibleTravel,
+  impossibleTravel, deviceFlagged,
 ];

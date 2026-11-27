@@ -23,6 +23,8 @@ export const Reason = {
   PRECISE_LOCATION_REQUIRED: 'PRECISE_LOCATION_REQUIRED',
   LOCATION_ACCURACY_INSUFFICIENT: 'LOCATION_ACCURACY_INSUFFICIENT',
   LOCATION_STALE: 'LOCATION_STALE',
+  /** Apple-sourced device reputation: DeviceCheck flag from an earlier hard-fraud rejection, or a high App Attest risk metric. */
+  DEVICE_REPUTATION_RISK: 'DEVICE_REPUTATION_RISK',
 } as const;
 
 export type Reason = (typeof Reason)[keyof typeof Reason];

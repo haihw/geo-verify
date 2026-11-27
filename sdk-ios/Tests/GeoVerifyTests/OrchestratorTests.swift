@@ -69,7 +69,7 @@ struct OrchestratorTests {
         ))
 
         let evidence = try JSONHelpers.object(submission.evidenceBytes)
-        #expect(evidence["schema_version"] as? String == "1.0")
+        #expect(evidence["schema_version"] as? String == "1.1")
         #expect(evidence["challenge_id"] as? String == submission.challengeId)
         #expect(evidence["platform"] as? String == "ios")
         #expect((evidence["device"] as? [String: Any])?["install_id"] as? String == testInstallId)
@@ -82,9 +82,13 @@ struct OrchestratorTests {
         #expect((evidence["integrity"] as? [String: Any])?["status"] as? String == "collected")
         #expect((evidence["network"] as? [String: Any])?["connection_type"] as? String == "wifi")
         #expect((evidence["motion"] as? [String: Any])?["sample_count"] as? NSNumber == 50)
-        // Key set compatible with the iOS sample.
+        // The default policy does not ask for a DeviceCheck token: DCDevice is not touched.
+        #expect(NSDictionary(dictionary: evidence["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
+        #expect(harness.deviceToken.state.snapshot.calls == 0)
+        // Key set compatible with the iOS sample, plus the schema 1.1 `device_check` section (the shared sample
+        // may still be a 1.0 document without it).
         let sample = try TestVectors.object("evidence/ios-valid.json")
-        #expect(Set(evidence.keys) == Set(sample.keys))
+        #expect(Set(evidence.keys) == Set(sample.keys).union(["device_check"]))
         #expect(Set(locationSection.keys) == Set((sample["location"] as? [String: Any] ?? [:]).keys))
 
         // The policy from the challenge drove the collectors.
@@ -157,6 +161,102 @@ struct OrchestratorTests {
         harness.device.app = nil
         #expect(await harness.verify().localReason == .configurationInvalid)
         #expect(harness.server.requests.isEmpty)
+    }
+
+    // MARK: User binding (context / subject)
+
+    @Test("context and subject go in the verification challenge, never in the App Attest registration challenge")
+    func bindingInVerificationChallengeOnly() async throws {
+        let harness = Harness(storedKey: nil)
+        guard case .verified = await harness.verify(context: "ctx-3f9a.b_c~d:e", subject: "subj-Hk2_x9") else {
+            Issue.record("expected verified")
+            return
+        }
+        let verification = try #require(harness.server.challengeBodies(purpose: "verification").first)
+        #expect(verification["context"] as? String == "ctx-3f9a.b_c~d:e")
+        #expect(verification["subject"] as? String == "subj-Hk2_x9")
+        let registration = try #require(harness.server.challengeBodies(purpose: "app_attest_registration").first)
+        #expect(Set(registration.keys).isDisjoint(with: ["context", "subject"]))
+        #expect(harness.server.requests(to: "/v1/attestations/apple").count == 1)
+    }
+
+    @Test("A nil context or subject leaves its key out of every challenge body")
+    func bindingKeysOmittedWhenNil() async throws {
+        let harness = Harness(storedKey: nil)
+        _ = await harness.verify()
+        let bodies = try harness.server.requests(to: "/v1/challenges").map { try JSONHelpers.object($0.body ?? Data()) }
+        #expect(bodies.count == 2)
+        for body in bodies {
+            #expect(Set(body.keys).isDisjoint(with: ["context", "subject"]), "\(body["purpose"] ?? "?")")
+        }
+
+        let contextOnly = Harness()
+        _ = await contextOnly.verify(context: "ctx-1")
+        let body = try #require(contextOnly.server.challengeBodies(purpose: "verification").first)
+        #expect(body["context"] as? String == "ctx-1")
+        #expect(!body.keys.contains("subject"))
+    }
+
+    @Test("128 characters from the whole allowed set are accepted and sent unchanged")
+    func bindingBoundaryAccepted() async throws {
+        let allowed = "ABCXYZabcxyz0189._~:-"
+        let context = String(String(repeating: allowed, count: 7).prefix(128))
+        #expect(context.utf8.count == 128)
+        let harness = Harness()
+        guard case .verified = await harness.verify(context: context, subject: allowed) else {
+            Issue.record("expected verified")
+            return
+        }
+        let body = try #require(harness.server.challengeBodies(purpose: "verification").first)
+        #expect(body["context"] as? String == context)
+        #expect(body["subject"] as? String == allowed)
+    }
+
+    @Test("Malformed context or subject → CONFIGURATION_INVALID without a receipt, no HTTP calls", arguments: [
+        "has space", String(repeating: "a", count: 129), "", "ctx-é", "١٢٣", "ctx\n",
+    ], ["context", "subject"])
+    func malformedBinding(value: String, field: String) async {
+        let harness = Harness()
+        let result = await harness.verify(
+            context: field == "context" ? value : nil,
+            subject: field == "subject" ? value : nil
+        )
+        #expect(result.localReason == .configurationInvalid)
+        #expect(result.receipt == nil)
+        #expect(harness.server.requests.isEmpty)
+        #expect(harness.location.state.snapshot.authorizationCalls == 0)
+        #expect(harness.location.state.snapshot.collectCalls == 0)
+    }
+
+    @Test("The CHALLENGE_EXPIRED restart sends the same context and subject again")
+    func bindingResentOnRestart() async throws {
+        let harness = Harness()
+        harness.server.script("verifications", [.decision("REJECTED", ["CHALLENGE_EXPIRED"])])
+        guard case .verified = await harness.verify(context: "ctx-once", subject: "subj-1") else {
+            Issue.record("expected verified")
+            return
+        }
+        let bodies = try harness.server.challengeBodies(purpose: "verification")
+        #expect(bodies.map { $0["context"] as? String } == ["ctx-once", "ctx-once"])
+        #expect(bodies.map { $0["subject"] as? String } == ["subj-1", "subj-1"])
+    }
+
+    @Test("400 context_required from /v1/challenges → CONFIGURATION_INVALID, not retried; other 400s stay INTERNAL_ERROR")
+    func contextRequired() async {
+        let harness = Harness()
+        harness.server.script("challenges", [
+            .status(400, #"{"error":{"code":"context_required","message":"this tenant requires a context"}}"#),
+        ])
+        let result = await harness.verify()
+        #expect(result.localReason == .configurationInvalid)
+        #expect(result.receipt == nil)
+        #expect(harness.server.requests.count == 1)
+        #expect(harness.clock.recordedSleeps.isEmpty)
+        #expect(harness.location.state.snapshot.collectCalls == 0)
+
+        let other = Harness()
+        other.server.script("challenges", [.status(400, #"{"error":{"code":"invalid_request"}}"#)])
+        #expect(await other.verify().localReason == .internalError)
     }
 
     // MARK: Transport
@@ -360,12 +460,13 @@ struct OrchestratorTests {
     @Test("Disabled collectors are not run and are reported not_requested")
     func collectorsDisabledByPolicy() async throws {
         let harness = Harness()
-        harness.server.setPolicy(#"{"motion":{"enabled":false},"network":{"enabled":false},"integrity_checks":{"enabled":false}}"#)
+        harness.server.setPolicy(#"{"motion":{"enabled":false},"network":{"enabled":false},"integrity_checks":{"enabled":false},"device_check":{"enabled":false}}"#)
         _ = await harness.verify()
         #expect(harness.network.calls.snapshot == 0)
         #expect(harness.integrity.calls.snapshot == 0)
+        #expect(harness.deviceToken.state.snapshot.calls == 0)
         let evidence = try JSONHelpers.object(try #require(harness.server.submissions.first).evidenceBytes)
-        for section in ["motion", "network", "integrity"] {
+        for section in ["motion", "network", "integrity", "device_check"] {
             #expect(NSDictionary(dictionary: evidence[section] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]), "\(section)")
         }
     }

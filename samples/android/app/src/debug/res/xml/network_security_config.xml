@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Debug builds only: allow plain http to the local backend on loopback. With `adb reverse tcp:8080 tcp:8080`,
+    127.0.0.1:8080 on the emulator or a USB-connected phone reaches `npm start` on the development machine.
+    The SDK itself also refuses plain http to any non-loopback host.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

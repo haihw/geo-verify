@@ -20,16 +20,25 @@ for (const c of cases) {
     if (!parsed.ok) return;
     const ctx = c.context;
     const a = ctx.attestation;
+    const play = a.play ? {
+      play: {
+        ...(a.play.activity_level ? { activityLevel: a.play.activity_level } : {}),
+        ...(a.play.play_protect ? { playProtect: a.play.play_protect } : {}),
+        ...(a.play.apps_detected ? { appsDetected: a.play.apps_detected } : {}),
+        ...(a.play.licensing ? { licensing: a.play.licensing } : {}),
+      },
+    } : {};
     const attestation: AttestationOutcome = a.status === 'valid'
-      ? { status: 'valid', provider: a.provider, ...(a.device_integrity ? { deviceTier: a.device_integrity } : {}) }
+      ? { status: 'valid', provider: a.provider, ...(a.device_integrity ? { deviceTier: a.device_integrity } : {}), ...play }
       : a.status === 'invalid'
         ? { status: 'invalid', provider: a.provider, detail: a.detail }
-        : { status: 'unavailable', provider: 'none', reason: a.reason };
+        : { status: 'unavailable', provider: a.provider ?? 'none', reason: a.reason };
     const ip = ctx.ip_intel;
     const result = engine.assess({
       evidence: parsed.evidence,
       level: ctx.verification_level,
-      policy: resolvePolicy(ctx.verification_level),
+      policy: resolvePolicy(ctx.verification_level, ctx.policy_overrides ? { [ctx.verification_level]: ctx.policy_overrides } : undefined),
+      previouslyAttested: ctx.previously_attested ?? false,
       serverNowMs: ctx.server_now_ms,
       attestation,
       ipIntel: ip ? { country: ip.country, latitude: ip.latitude, longitude: ip.longitude, accuracyRadiusKm: ip.accuracy_radius_km, anonymizer: ip.anonymizer } : null,

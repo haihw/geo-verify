@@ -54,7 +54,17 @@ The backend tenant must be configured for the same environment (`appattestdevelo
 vs `appattest` AAGUID) and with your `TEAM_ID.bundle_id`. Without the capability, or on
 devices and simulators that do not support App Attest, the SDK sends explicitly
 unattested evidence (`provider: "none"`), which the backend treats with reduced
-assurance (and, at `.high`, as `ATTESTATION_UNAVAILABLE`).
+assurance: at `.standard` the result is at best `SUSPICIOUS` (`ATTESTATION_UNAVAILABLE`)
+unless your tenant allows unattested results, and at `.high` it is `UNABLE_TO_VERIFY`. An
+install or account that attested before and stops is always `SUSPICIOUS` at best.
+
+### DeviceCheck
+
+No setup: `DCDevice` needs no capability and no Info.plist key. When the backend's
+policy asks for it, the SDK sends a fresh DeviceCheck device token with the evidence, which
+the backend forwards to Apple to remember devices that had a hard-fraud rejection, even
+across reinstalls. Apple only answers for a DeviceCheck key from the same developer team as
+the app.
 
 ## Initialise
 
@@ -113,8 +123,9 @@ case .verified(let location):
     try await myBackend.confirmCheckIn(decisionToken: location.receipt.decisionToken)
 
 case .suspicious(let suspicious):
-    // Conflicting evidence, e.g. [.anonymizingNetwork]. Ask for more verification,
-    // or let your backend decide with the receipt.
+    // Conflicting evidence or a risky device, e.g. [.anonymizingNetwork] or
+    // [.deviceReputationRisk]. Ask for more verification, or let your backend decide
+    // with the receipt.
     showStepUp(suspicious.reasons)
 
 case .rejected(let rejected):
@@ -149,8 +160,45 @@ if let receipt = result.receipt {          // nil only for SDK-local results
 
 On your backend, verify `decision_token` (compact JWS, EdDSA/Ed25519) against the JWKS at
 `GET /v1/keys`, check `aud` (your tenant), `exp`, and that `jti` has not been seen before.
-Alternatively call `GET /v1/verifications/{verificationId}` with your secret key. Never put
+Then check `lvl` is the level this action needs (the app picks the requested level, so a
+tampered app can ask for less; or set `minimumLevel` for the app on the backend), `asr` is
+`attested` for anything valuable, and, if you bind verifications to your user (below), `ctx`
+and `subj`. Only then read `dec`, `rsn` and `loc`. Alternatively call `GET /v1/verifications/{verificationId}` with your secret key. Never put
 the secret key in the app.
+
+## Binding a verification to your user
+
+On its own, a decision token says only that *some* device passed, so a token produced by someone
+at the location could be handed to another account. To prevent that, have your backend issue two
+values for the logged-in session before each verification, and pass them to the SDK:
+
+- `context`: a fresh, one-time random value bound to this user's session;
+- `subject`: an opaque, stable handle for the account, for example
+  `base64url(HMAC-SHA256(serverKey, userId))`. Never a raw user ID or an email address.
+  The backend also keys account-level history on it.
+
+```swift
+let binding = try await api.post("/geoverify/binding")   // { "context": "…", "subject": "…" }
+
+let result = await GeoVerify.verifyLocation(options: VerificationOptions(
+    timeout: 15,
+    context: binding.context,
+    subject: binding.subject
+))
+```
+
+The SDK sends both with the challenge request, and the backend echoes them in the signed
+decision token as the claims `ctx` and `subj`. After verifying the token as above, your backend
+accepts it only if:
+
+1. `ctx` equals the one-time value it issued for this session and has not been used. Mark it used
+   at once, atomically, so the token cannot be replayed.
+2. `subj` equals the logged-in user's handle.
+
+Each value must be 1–128 ASCII characters from `A–Z a–z 0–9 . _ ~ : -`. Any other value, or no
+`context` when your tenant requires one, returns `unableToVerify(CONFIGURATION_INVALID)`. A malformed
+value is caught before any network call. The result on the device stays display-only: only your
+backend's checks bind the verification to the user.
 
 ## Permissions
 
@@ -170,6 +218,7 @@ the secret key in the app.
 | Integrity | Supplementary indicator codes (`jailbreak.*`, `emulator.simulator`, `hooking.frida`, `debugger.attached`) |
 | Network | Connection type, a VPN heuristic, whether a proxy is configured |
 | Motion | Accelerometer/gyroscope magnitude mean and standard deviation over a short window (no raw samples) |
+| DeviceCheck | Only when the backend's policy asks for it: a fresh DeviceCheck device token, an opaque, Apple-encrypted token the backend forwards to Apple. It is not an identifier the backend can read, and the SDK never logs it |
 | Device | Install ID (random UUID), OS name/version, model identifier, UTC offset, app ID and version |
 
 Not collected: public IP (the backend uses the connection's address), Wi-Fi SSID/BSSID,
@@ -184,6 +233,9 @@ operators can tighten it without an app release.
 - Location updates and motion sensors run only during a verification and are always stopped
   when it finishes, fails, times out or is cancelled. There is no background collection.
 - The whole call is bounded by `VerificationOptions.timeout` (default 15 s) → `TIMEOUT`.
+- The DeviceCheck token, when the policy asks for it, is requested alongside the other collectors
+  and waited for at most 3 s (then `device_check` is `unavailable/timeout`). Cancellation and the
+  overall timeout stop it at once.
 - Network: challenge and submission are retried at most twice (500 ms, then 1 s) on connection
   errors, timeouts and 5xx; a submission retry resends the identical body. `429` is not retried
   (`RATE_LIMITED`). An expired challenge restarts the flow once.
@@ -194,7 +246,8 @@ operators can tighten it without an app release.
 
 - **iOS Simulator**: App Attest is unsupported (`provider: none`, `unsupported`); the evidence
   carries `emulator.simulator`; filesystem jailbreak checks are skipped (the Simulator sees the
-  host Mac's filesystem). Use a physical device to test attestation.
+  host Mac's filesystem); DeviceCheck is unsupported (`device_check` is `unavailable/unsupported`).
+  Use a physical device to test attestation and DeviceCheck.
 - **macOS** (test host only): motion, integrity checks and, in practice, App Attest report
   `unsupported`.
 - `carrier_country_iso` is always `null` on iOS (there is no reliable API).
@@ -214,6 +267,9 @@ operators can tighten it without an app release.
 - **Missing evidence is not fraud.** `unableToVerify` means "could not tell", never "cheating".
 - The SDK never fabricates attestation results: either a real assertion is sent, or the
   submission says explicitly that none is available and why.
+- The DeviceCheck token is part of the evidence bytes, so the request binding and the App Attest
+  assertion cover it like everything else. Like every device signal, a modified app can withhold it;
+  a missing token is "unavailable", not fraud.
 - Requests are bound to a single-use server challenge (`request_hash`, protocol §3), sent over
   HTTPS only (no redirects, no cookies, no caching), with the client key in a header.
 - The App Attest key ID is stored in the Keychain with

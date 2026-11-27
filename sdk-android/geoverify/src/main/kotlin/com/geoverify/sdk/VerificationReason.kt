@@ -119,6 +119,13 @@ public class VerificationReason(code: String) {
         /** UNABLE_TO_VERIFY: the newest fix is older than the policy allows. */
         @JvmField public val LOCATION_STALE: VerificationReason = VerificationReason("LOCATION_STALE")
 
+        /**
+         * Typically SUSPICIOUS: Apple-sourced device reputation (iOS only today): the device was flagged after an
+         * earlier hard-fraud rejection, or it has created unusually many App Attest keys. Part of the shared public
+         * set so both platforms handle the same codes.
+         */
+        @JvmField public val DEVICE_REPUTATION_RISK: VerificationReason = VerificationReason("DEVICE_REPUTATION_RISK")
+
         // ---- SDK-only reasons (no server decision, no receipt) ----
 
         /** [GeoVerify.initialize] has not been called in this process. */
@@ -126,7 +133,9 @@ public class VerificationReason(code: String) {
 
         /**
          * The configuration or options are invalid (blank or secret client key, non-HTTPS custom URL, non-positive
-         * project number or timeout), or the backend refused the client key or app.
+         * project number or timeout, malformed [VerificationOptions.context] or [VerificationOptions.subject]), the
+         * backend refused the client key or app, or your tenant requires a [VerificationOptions.context] and none
+         * was passed.
          */
         @JvmField public val CONFIGURATION_INVALID: VerificationReason = VerificationReason("CONFIGURATION_INVALID")
 

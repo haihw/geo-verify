@@ -10,7 +10,12 @@ export interface ChallengeRecord {
   appId: string;
   installId: string;
   purpose: ChallengePurpose;
+  /** Effective level: max(requested, tenant minimum, app minimum). */
   level: Level;
+  /** Customer one-time session value, echoed as the `ctx` claim (docs/threat-model.md T3). */
+  context: string | null;
+  /** Customer's opaque account handle, echoed as `subj` and used for account-level history. */
+  subject: string | null;
   issuedAtMs: number;
   expiresAtMs: number;
 }

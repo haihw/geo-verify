@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHandler } from '../../src/app.ts';
-import { buildConfig, type Config, type Tenant } from '../../src/config.ts';
+import { buildConfig, type ConfigInput, type Tenant } from '../../src/config.ts';
 import { silentLogger } from '../../src/observability/log.ts';
 import { createServices, type ServiceOverrides } from '../../src/services.ts';
 import { ManualClock } from './clock.ts';
@@ -10,9 +10,12 @@ import { ManualClock } from './clock.ts';
 export const T0 = 1_795_700_000_000;
 export const CLIENT_KEY = 'pk_test_alpha';
 export const OTHER_CLIENT_KEY = 'pk_test_beta';
+export const GAMMA_CLIENT_KEY = 'pk_test_gamma';
 export const SECRET_KEY = 'sk_test_alpha_secret';
 export const TEAM_ID = 'ABCDE12345';
 export const APP_ID = 'com.example.geoapp';
+/** Gamma's second iOS app, pinned to `high` (TenantApp.minimumLevel). */
+export const HIGH_APP_ID = 'com.example.geoapp.vault';
 
 export function testTenants(): Tenant[] {
   const hash = createHash('sha256').update(SECRET_KEY).digest('hex');
@@ -21,16 +24,26 @@ export function testTenants(): Tenant[] {
     { platform: 'android', appId: APP_ID, android: { certificateSha256Digests: [] } },
   ];
   return [
-    { id: 'alpha', name: 'Alpha', clientKeys: [CLIENT_KEY], secretKeySha256: [hash], minimumLevel: 'standard', apps },
+    // The API tests submit without attestation (no Apple or Google here), so alpha allows unattested
+    // results at standard. The default (T1) is covered by tenant gamma.
+    { id: 'alpha', name: 'Alpha', clientKeys: [CLIENT_KEY], secretKeySha256: [hash], minimumLevel: 'standard', apps, policyOverrides: { standard: { unattested: 'allow' } } },
     { id: 'beta', name: 'Beta', clientKeys: [OTHER_CLIENT_KEY], secretKeySha256: [], minimumLevel: 'high', apps },
+    // Default policies, a backend-issued context on every verification, and an app pinned to high.
+    {
+      id: 'gamma', name: 'Gamma', clientKeys: [GAMMA_CLIENT_KEY], secretKeySha256: [], minimumLevel: 'standard', requireContext: true,
+      apps: [...apps, { platform: 'ios', appId: HIGH_APP_ID, apple: { teamId: TEAM_ID, environment: 'development' }, minimumLevel: 'high' }],
+    },
   ];
 }
 
-export async function startTestServer(options: { overrides?: ServiceOverrides; config?: Partial<Config> } = {}) {
+export async function startTestServer(options: { overrides?: ServiceOverrides; config?: Partial<ConfigInput> } = {}) {
   const clock = new ManualClock(T0);
   const config = buildConfig({
     tenants: testTenants(),
-    rateLimits: { challengesPerMinutePerIp: 1000, challengesPerMinutePerClientKey: 1000, verificationsPerMinutePerIp: 1000 },
+    rateLimits: {
+      challengesPerMinutePerIp: 1000, challengesPerMinutePerClientKey: 1000, challengesPerMinutePerInstall: 1000,
+      verificationsPerMinutePerIp: 1000, appAttestRegistrationsPerDayPerIp: 1000,
+    },
     ipIntel: { provider: 'static', ranges: [{ cidr: '127.0.0.1/32', country: 'VN', latitude: 21.03, longitude: 105.85, accuracyRadiusKm: 50, anonymizer: null }] },
     ...options.config,
   });

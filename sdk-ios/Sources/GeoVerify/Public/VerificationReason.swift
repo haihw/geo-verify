@@ -54,6 +54,9 @@ public struct VerificationReason: Sendable, Hashable, CustomStringConvertible {
     public static let anonymizingNetwork = VerificationReason(code: "ANONYMIZING_NETWORK")
     /// Jailbreak, emulator or hooking indicators, or a failed device verdict. `suspicious` or `rejected`.
     public static let deviceIntegrityCompromised = VerificationReason(code: "DEVICE_INTEGRITY_COMPROMISED")
+    /// Apple-sourced device reputation: the device was flagged after an earlier hard-fraud rejection, or it has
+    /// created unusually many App Attest keys. Typically `suspicious`.
+    public static let deviceReputationRisk = VerificationReason(code: "DEVICE_REPUTATION_RISK")
     /// Attestation was invalid, or the app is not recognised. Typically `rejected`.
     public static let appIntegrityFailed = VerificationReason(code: "APP_INTEGRITY_FAILED")
     /// Device and fix clocks disagree with each other or with the server. Typically `suspicious`.

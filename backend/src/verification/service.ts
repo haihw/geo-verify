@@ -1,14 +1,17 @@
 import type { Tenant } from '../config.ts';
 import type { ChallengeRecord, ChallengeStore } from '../challenge/store.ts';
+import type { DeviceCheckFlags, DeviceFlag } from '../attestation/apple/device-check.ts';
 import { canonicalEnvelope, parseAttestationEnvelope, type AttestationEnvelope, type AttestationVerifier } from '../attestation/verifier.ts';
 import { parseEvidence } from '../evidence/validate.ts';
-import type { HistoryStore } from '../history/store.ts';
+import type { AttestedStore } from '../history/attested.ts';
+import type { HistoryEntry, HistoryStore } from '../history/store.ts';
+import { accountSubject, installSubject } from '../history/subjects.ts';
 import { HttpError } from '../http/errors.ts';
 import type { IpIntelProvider } from '../network/ip-intel.ts';
 import type { Logger } from '../observability/log.ts';
 import type { Metrics } from '../observability/metrics.ts';
 import { requestHash, sha256 } from '../protocol/binding.ts';
-import { Reason, type Decision } from '../protocol/reasons.ts';
+import { Reason, type Decision, type Level } from '../protocol/reasons.ts';
 import type { Signal } from '../risk/context.ts';
 import type { RiskEngine } from '../risk/engine.ts';
 import { resolvePolicy } from '../risk/policy.ts';
@@ -26,11 +29,15 @@ export interface VerificationDeps {
   attestation: AttestationVerifier;
   ipIntel: IpIntelProvider;
   history: HistoryStore;
+  /** Installs and accounts that attested before (rule `attestation.downgrade`). */
+  attested: AttestedStore;
   engine: RiskEngine;
   signer: DecisionSigner;
   metrics: Metrics;
   logger: Logger;
   tokenTtlSeconds: number;
+  /** null when no tenant app uses DeviceCheck flags. */
+  deviceCheck?: DeviceCheckFlags | null;
 }
 
 interface Submission {
@@ -68,7 +75,7 @@ export class VerificationService {
     const challenge = await this.#d.challenges.get(challengeId);
     if (!challenge || challenge.tenantId !== tenant.id || challenge.purpose !== 'verification') {
       // Not consumed: the challenge (if it exists) belongs to someone else.
-      return this.#hardReject({ tenant, challengeId, platform: challenge?.platform ?? 'unknown', appId: challenge?.appId ?? 'unknown', fingerprint: null, startedAtMs },
+      return this.#hardReject({ tenant, challengeId, platform: challenge?.platform ?? 'unknown', appId: challenge?.appId ?? 'unknown', level: null, context: null, subject: null, fingerprint: null, startedAtMs },
         Reason.CHALLENGE_INVALID, 'freshness.challenge_unknown');
     }
 
@@ -93,7 +100,7 @@ export class VerificationService {
         throw new HttpError(503, 'verification_in_progress', 'retry the identical request shortly', { 'retry-after': '1' });
       }
       this.#d.metrics.increment('geoverify_replays_total');
-      return this.#hardReject({ tenant, challengeId, platform: challenge.platform, appId: challenge.appId, fingerprint: null, startedAtMs },
+      return this.#hardReject({ ...bindingOf(challenge), tenant, challengeId, fingerprint: null, startedAtMs },
         Reason.REPLAY_DETECTED, 'freshness.replay');
     }
 
@@ -108,7 +115,7 @@ export class VerificationService {
 
   async #evaluate(s: Submission): Promise<VerificationResponse> {
     const { tenant, challenge } = s;
-    const base = { tenant, challengeId: challenge.id, platform: challenge.platform, appId: challenge.appId, fingerprint: s.fingerprint, startedAtMs: s.startedAtMs };
+    const base: FinishBase = { ...bindingOf(challenge), tenant, challengeId: challenge.id, fingerprint: s.fingerprint, startedAtMs: s.startedAtMs };
     const now = this.#d.clock.nowMs();
     if (now > challenge.expiresAtMs) return this.#hardReject(base, Reason.CHALLENGE_EXPIRED, 'freshness.challenge_expired');
     if (!s.evidenceBytes || !s.requestHash || !s.envelope) return this.#hardReject(base, Reason.MALFORMED_EVIDENCE, 'evidence.envelope');
@@ -127,25 +134,40 @@ export class VerificationService {
       return this.#hardReject(base, Reason.CHALLENGE_INVALID, 'evidence.binding');
     }
 
-    const subject = `${tenant.id}:${challenge.platform}:${challenge.appId}:${challenge.installId}`;
-    const [attestation, ipIntel, history] = await Promise.all([
+    // History and attestation state are kept per install and per customer account (`subject`), so
+    // rotating the client-chosen install ID does not wipe them (docs/threat-model.md T5). App Attest
+    // keys are bound to one install, so on iOS a new install ID also costs a new attested key.
+    const subjects = [installSubject(challenge), ...(challenge.subject ? [accountSubject(tenant.id, challenge.subject)] : [])];
+    const deviceCheck = this.#d.deviceCheck?.enabledFor(app) ? this.#d.deviceCheck : null;
+    const deviceToken = deviceCheck && evidence.deviceCheck.status === 'collected' ? evidence.deviceCheck.token : null;
+    const [attestation, ipIntel, histories, previouslyAttested, deviceFlag] = await Promise.all([
       this.#d.attestation.verify(s.envelope, challenge, app, s.requestHash),
       s.clientIp ? this.#d.ipIntel.lookup(s.clientIp).catch((): null => {
         this.#d.metrics.increment('geoverify_dependency_failures_total', { dependency: 'ip_intel' });
         return null;
       }) : Promise.resolve(null),
-      this.#d.history.recent(subject, now),
+      Promise.all(subjects.map((subject) => this.#d.history.recent(subject, now))),
+      this.#d.attested.any(subjects, now),
+      deviceCheck && deviceToken ? deviceCheck.query(app, deviceToken).catch((): DeviceFlag => {
+        this.#d.metrics.increment('geoverify_dependency_failures_total', { dependency: 'device_check' });
+        return { status: 'unavailable', reason: 'apple_unavailable' };
+      }) : Promise.resolve(null),
     ]);
     this.#d.metrics.increment('geoverify_attestations_total', { provider: attestation.provider, status: attestation.status });
+    const history: HistoryEntry[] = histories.flat();
+    if (attestation.status === 'valid') await this.#d.attested.mark(subjects, now);
 
     const policy = resolvePolicy(challenge.level, tenant.policyOverrides);
-    const assessment = this.#d.engine.assess({ evidence, level: challenge.level, policy, serverNowMs: now, attestation, ipIntel, history });
+    const assessment = this.#d.engine.assess({
+      evidence, level: challenge.level, policy, serverNowMs: now, attestation, ipIntel, history, deviceCheck: deviceFlag, previouslyAttested,
+    });
     const fix = assessment.selectedFix;
     if (assessment.decision === 'VERIFIED' && fix) {
-      await this.#d.history.append(subject, { latitude: fix.latitude, longitude: fix.longitude, horizontalAccuracyM: fix.horizontalAccuracyM, observedAtMs: now });
+      const entry = { latitude: fix.latitude, longitude: fix.longitude, horizontalAccuracyM: fix.horizontalAccuracyM, observedAtMs: now };
+      await Promise.all(subjects.map((subject) => this.#d.history.append(subject, entry)));
     }
     const showLocation = fix && (assessment.decision === 'VERIFIED' || assessment.decision === 'SUSPICIOUS');
-    return this.#finish(base, {
+    const response = await this.#finish(base, {
       decision: assessment.decision,
       reasons: assessment.reasons,
       assurance: assessment.assurance,
@@ -155,6 +177,10 @@ export class VerificationService {
       attestationProvider: attestation.provider,
       unknownAppAttestKey: attestation.status === 'unavailable' && attestation.reason === 'key_not_registered',
     });
+    if (deviceCheck && deviceToken && deviceCheck.shouldFlag(app, { decision: assessment.decision, signals: assessment.signals, attestation, current: deviceFlag })) {
+      deviceCheck.flag(app, deviceToken, { tenant: tenant.id, verificationId: response.verification_id });
+    }
+    return response;
   }
 
   #hardReject(base: FinishBase, reason: Reason, rule: string): Promise<VerificationResponse> {
@@ -177,6 +203,8 @@ export class VerificationService {
       iss: 'geoverify', aud: base.tenant.id, sub: id, jti: id, iat, exp: iat + this.#d.tokenTtlSeconds,
       chl: base.challengeId, dec: outcome.decision, rsn: outcome.reasons, asr: outcome.assurance,
       plt: base.platform, app: base.appId,
+      // Effective level (T2) and the customer's binding values (T3): null when absent.
+      lvl: base.level, ctx: base.context, subj: base.subject,
       loc: outcome.location ? { lat: outcome.location.latitude, lon: outcome.location.longitude, acc: outcome.location.horizontal_accuracy_m, ts: outcome.location.timestamp_ms } : null,
     });
     const response: VerificationResponse = {
@@ -185,6 +213,7 @@ export class VerificationService {
       decision: outcome.decision,
       reasons: outcome.reasons,
       assurance: outcome.assurance,
+      verification_level: base.level,
       location: outcome.location,
       evaluated_at_ms: now,
       decision_token: token,
@@ -192,7 +221,7 @@ export class VerificationService {
     };
     const record: VerificationRecord = {
       id, tenantId: base.tenant.id, challengeId: base.challengeId, fingerprint: base.fingerprint,
-      platform: base.platform, appId: base.appId, score: outcome.score, signals: outcome.signals,
+      platform: base.platform, appId: base.appId, context: base.context, subject: base.subject, score: outcome.score, signals: outcome.signals,
       attestationProvider: outcome.attestationProvider, response,
     };
     await this.#d.verifications.put(record);
@@ -213,8 +242,17 @@ interface FinishBase {
   challengeId: string;
   platform: string;
   appId: string;
+  /** null when the challenge is unknown. */
+  level: Level | null;
+  context: string | null;
+  subject: string | null;
   fingerprint: string | null;
   startedAtMs: number;
+}
+
+/** What a decision about this challenge is bound to: app, level and the customer's values. */
+function bindingOf(c: ChallengeRecord): Pick<FinishBase, 'platform' | 'appId' | 'level' | 'context' | 'subject'> {
+  return { platform: c.platform, appId: c.appId, level: c.level, context: c.context, subject: c.subject };
 }
 
 interface Outcome {

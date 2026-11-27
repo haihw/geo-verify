@@ -41,7 +41,8 @@
     "location": { "$ref": "#/$defs/location" },
     "integrity": { "$ref": "#/$defs/integrity" },
     "network": { "$ref": "#/$defs/network" },
-    "motion": { "$ref": "#/$defs/motion" }
+    "motion": { "$ref": "#/$defs/motion" },
+    "device_check": { "$ref": "#/$defs/device_check" }
   },
   "$defs": {
     "status": { "enum": ["collected", "unavailable", "not_requested"] },
@@ -125,6 +126,18 @@
         "gyro_magnitude_mean": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 },
         "gyro_magnitude_stddev": { "type": ["number", "null"], "minimum": 0, "maximum": 1000 }
       }
+    },
+    "device_check": {
+      "description": "Schema 1.1, iOS only: an Apple DeviceCheck device token, sent when the challenge policy enables device_check. Opaque; the backend forwards it to Apple and never stores it.",
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "token": { "type": "string", "maxLength": 16384, "pattern": "^[A-Za-z0-9+/]+={0,2}$" }
+      },
+      "if": { "properties": { "status": { "const": "collected" } } },
+      "then": { "required": ["token"] }
     }
   }
 }

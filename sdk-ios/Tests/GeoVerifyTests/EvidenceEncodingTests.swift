@@ -21,6 +21,23 @@ struct EvidenceEncodingTests {
         #expect(keyPaths(produced) == keyPaths(expected), "\(name): key sets differ")
     }
 
+    /// Compares a schema 1.1 document with a shared sample in test-vectors/evidence/, which may still be a
+    /// schema 1.0 document without `device_check`. 1.1 only adds that optional section (protocol §11), so the
+    /// 1.1 parts are checked here and everything else must match the sample exactly.
+    private func assertMatchesSample(_ produced: [String: Any], _ name: String) throws {
+        var produced = produced
+        var expected = try sample(name)
+        #expect(produced["schema_version"] as? String == "1.1", "\(name)")
+        #expect((expected["schema_version"] as? String)?.hasPrefix("1.") == true, "\(name): sample is not schema 1.x")
+        #expect(NSDictionary(dictionary: produced["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]),
+                "\(name): device_check")
+        for key in ["schema_version", "device_check"] {
+            produced[key] = nil
+            expected[key] = nil
+        }
+        assertEqualJSON(produced, expected, name)
+    }
+
     /// All key paths of a JSON object, e.g. `location.fixes[].course_deg`.
     private func keyPaths(_ value: Any, prefix: String = "") -> Set<String> {
         var paths = Set<String>()
@@ -44,7 +61,8 @@ struct EvidenceEncodingTests {
         location: LocationCollection,
         integrity: IntegrityEvidence = .collected([]),
         network: NetworkEvidence = .collected(connectionType: .wifi, vpnActive: false, proxyConfigured: false),
-        motion: MotionEvidence
+        motion: MotionEvidence,
+        deviceCheck: DeviceCheckEvidence = .notRequested
     ) -> EvidenceDocument {
         EvidenceAssembler.makeDocument(
             challengeId: challengeId,
@@ -57,7 +75,8 @@ struct EvidenceEncodingTests {
             location: location,
             integrity: integrity,
             network: network,
-            motion: motion
+            motion: motion,
+            deviceCheck: deviceCheck
         )
     }
 
@@ -79,7 +98,7 @@ struct EvidenceEncodingTests {
             location: .collected(fixes, permission: .precise),
             motion: Self.collectedMotion
         ))
-        assertEqualJSON(produced, try sample("ios-valid.json"), "ios-valid")
+        try assertMatchesSample(produced, "ios-valid.json")
     }
 
     @Test("Reproduces ios-approximate-only.json (approximate permission, motion not_requested)")
@@ -91,7 +110,7 @@ struct EvidenceEncodingTests {
             location: .collected(fixes, permission: .approximate),
             motion: .notRequested
         ))
-        assertEqualJSON(produced, try sample("ios-approximate-only.json"), "ios-approximate-only")
+        try assertMatchesSample(produced, "ios-approximate-only.json")
     }
 
     @Test("Reproduces ios-jailbroken.json (integrity indicators)")
@@ -110,7 +129,7 @@ struct EvidenceEncodingTests {
             integrity: .collected(["jailbreak.suspicious_files", "jailbreak.injected_library"]),
             motion: motion
         ))
-        assertEqualJSON(produced, try sample("ios-jailbroken.json"), "ios-jailbroken")
+        try assertMatchesSample(produced, "ios-jailbroken.json")
     }
 
     @Test("Reproduces ios-permission-denied.json (unavailable location section)")
@@ -121,7 +140,7 @@ struct EvidenceEncodingTests {
             location: .unavailable(.permissionDenied, permission: .denied),
             motion: .notRequested
         ))
-        assertEqualJSON(produced, try sample("ios-permission-denied.json"), "ios-permission-denied")
+        try assertMatchesSample(produced, "ios-permission-denied.json")
     }
 
     @Test("Unknown values are explicit nulls, never false; keys are snake_case")
@@ -172,11 +191,88 @@ struct EvidenceEncodingTests {
         #expect(location["reason"] as? String == "timeout")
         #expect(location["permission"] as? String == "precise")
         #expect((location["fixes"] as? [Any])?.isEmpty == true)
-        #expect(object["schema_version"] as? String == "1.0")
+        #expect(object["schema_version"] as? String == "1.1")
+        #expect(NSDictionary(dictionary: object["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
         #expect(object["platform"] as? String == "ios")
         let sdk = try #require(object["sdk"] as? [String: Any])
         #expect(sdk["name"] as? String == "geoverify-ios")
         #expect(sdk["version"] as? String == "0.1.0")
+    }
+
+    @Test("device_check (schema 1.1): collected carries status and a standard base64 token", arguments: [
+        FakeDeviceTokenProvider.sampleToken,
+        Data((0..<2048).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 3) }),
+    ])
+    func deviceCheckCollected(token: Data) throws {
+        let object = try encode(document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: Self.collectedMotion,
+            deviceCheck: .collected(token)
+        ))
+        #expect(object["schema_version"] as? String == "1.1")
+        let section = try #require(object["device_check"] as? [String: Any])
+        #expect(Set(section.keys) == ["status", "token"])
+        #expect(section["status"] as? String == "collected")
+        let encoded = try #require(section["token"] as? String)
+        #expect(encoded == token.base64EncodedString())
+        #expect(Data(base64Encoded: encoded) == token)
+        if token == FakeDeviceTokenProvider.sampleToken {
+            #expect(encoded == "+//+ABA=", "standard base64 with padding, not base64url")
+        }
+        // The other sections are unchanged by the new one.
+        #expect((object["motion"] as? [String: Any])?["status"] as? String == "collected")
+        #expect((object["location"] as? [String: Any])?["status"] as? String == "collected")
+    }
+
+    @Test("device_check: unavailable carries status and reason; not_requested carries only status", arguments: [
+        (DeviceCheckEvidence.unavailable(.unsupported), ["status": "unavailable", "reason": "unsupported"]),
+        (DeviceCheckEvidence.unavailable(.timeout), ["status": "unavailable", "reason": "timeout"]),
+        (DeviceCheckEvidence.unavailable(.error), ["status": "unavailable", "reason": "error"]),
+        (DeviceCheckEvidence.notRequested, ["status": "not_requested"]),
+    ])
+    func deviceCheckShapes(section: DeviceCheckEvidence, expected: [String: String]) throws {
+        let object = try encode(document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: .notRequested,
+            deviceCheck: section
+        ))
+        let encoded = try #require(object["device_check"] as? [String: Any])
+        #expect(NSDictionary(dictionary: encoded).isEqual(to: expected), "\(encoded)")
+    }
+
+    @Test("device_check is a top-level key next to the other sections; the token is redacted from descriptions")
+    func deviceCheckPlacementAndRedaction() throws {
+        let token = FakeDeviceTokenProvider.sampleToken
+        let doc = document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: Self.collectedMotion,
+            deviceCheck: .collected(token)
+        )
+        let object = try encode(doc)
+        #expect(Set(object.keys).isSuperset(of: ["location", "integrity", "network", "motion", "device_check"]))
+
+        var dumped = ""
+        dump(doc, to: &dumped)
+        let descriptions = [
+            String(describing: doc), String(reflecting: doc), dumped,
+            String(describing: doc.deviceCheck), String(reflecting: doc.deviceCheck),
+            "\(doc.deviceCheck)",
+        ]
+        for text in descriptions {
+            #expect(!text.contains(token.base64EncodedString()), "token in: \(text)")
+            #expect(!text.contains(Base64URL.encode(token)), "token in: \(text)")
+            #expect(!text.contains(token.hex), "token hex in: \(text)")
+            // `dump` of a `Data` lists its bytes one per line ("- 251").
+            #expect(!text.contains("- 251"), "token bytes in: \(text)")
+        }
+        #expect(String(describing: doc.deviceCheck).contains("redacted"))
+        #expect(!Mirror(reflecting: doc.deviceCheck).children.contains { $0.value is Data })
     }
 
     @Test("A collected location with no fixes is encoded as unavailable/timeout, never as collected with []")

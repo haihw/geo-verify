@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { createHandler } from './app.ts';
 import { loadConfig } from './config.ts';
+import { productionPreflight } from './security/preflight.ts';
 import { createServices } from './services.ts';
 
 /**
@@ -12,11 +13,17 @@ import { createServices } from './services.ts';
  */
 const configPath = process.env['GEOVERIFY_CONFIG'] ?? new URL('../config/dev.json', import.meta.url).pathname;
 const config = loadConfig(configPath);
-if (process.env['NODE_ENV'] === 'production' && !config.signingKeyPath) {
-  console.error('refusing to start: signingKeyPath is required in production');
-  process.exit(1);
-}
 const services = createServices(config);
+if (process.env['NODE_ENV'] === 'production') {
+  // Settings that are fine on a laptop and unsafe in production (docs/threat-model.md T8).
+  const { problems, warnings } = productionPreflight(config);
+  for (const warning of warnings) services.logger.warn('production_preflight', { warning });
+  if (problems.length > 0) {
+    for (const problem of problems) services.logger.error('production_preflight', { problem });
+    console.error(`refusing to start in production:\n- ${problems.join('\n- ')}`);
+    process.exit(1);
+  }
+}
 const handler = createHandler(services);
 const tls = config.server.tls;
 const server = tls
@@ -25,6 +32,7 @@ const server = tls
 
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
+server.maxConnections = config.server.maxConnections;
 const sweeper = setInterval(() => services.sweep(), 30_000);
 sweeper.unref();
 
@@ -32,6 +40,7 @@ server.listen(config.server.port, config.server.host, () => {
   services.logger.info('listening', {
     host: config.server.host, port: config.server.port, tls: Boolean(tls), tenants: config.tenants.length,
     app_attest: Boolean(services.attestationDeps.appleRootCa), play_integrity: Boolean(services.attestationDeps.playIntegrity),
+    app_attest_risk_metric: Boolean(services.riskMetric), device_check_flags: Boolean(services.deviceCheck),
   });
 });
 

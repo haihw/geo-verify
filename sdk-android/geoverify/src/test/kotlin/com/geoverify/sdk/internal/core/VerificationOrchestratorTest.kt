@@ -35,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,9 +52,9 @@ class VerificationOrchestratorTest {
         configuration: GeoVerifyConfiguration = GeoVerifyConfiguration("pk_test_abc", Environment.SANDBOX, VerificationLevel.HIGH, 42L),
     ) = VerificationOrchestrator(ConfigurationValidator.validate(configuration)!!, env.dependencies())
 
-    private fun verify(timeoutMillis: Long = 15_000): VerificationResult = runBlocking {
-        orchestrator().verify(VerificationOptions(timeoutMillis))
-    }
+    private fun verify(timeoutMillis: Long = 15_000): VerificationResult = verify(VerificationOptions(timeoutMillis))
+
+    private fun verify(options: VerificationOptions): VerificationResult = runBlocking { orchestrator().verify(options) }
 
     private fun HttpRequest.json(): JsonObject = JsonReader.parse(body).asObject()!!
 
@@ -358,5 +359,106 @@ class VerificationOrchestratorTest {
         happyBackend()
         assertEquals(ResultMapper.local(VerificationReason.CONFIGURATION_INVALID), verify(timeoutMillis = 0))
         assertTrue(env.transport.requests.isEmpty())
+    }
+
+    // ---- Binding to the customer's user: context / subject ----
+
+    @Test
+    fun contextAndSubjectAreSentInTheChallengeRequest() {
+        happyBackend()
+        val result = verify(VerificationOptions(context = "ctx_3f9a.b~c:d-e", subject = "subj-Q2hhbmdlTWU"))
+
+        assertTrue("got $result", result is VerificationResult.Verified)
+        val c = env.transport.requestsTo(challenges).single().json()
+        assertEquals("ctx_3f9a.b~c:d-e", c.string("context"))
+        assertEquals("subj-Q2hhbmdlTWU", c.string("subject"))
+        assertEquals("verification", c.string("purpose"))
+        // Not part of the submission: the backend takes them from the challenge.
+        val submission = env.transport.requestsTo(verifications).single().json()
+        assertFalse(submission.members.containsKey("context"))
+        assertFalse(submission.members.containsKey("subject"))
+    }
+
+    @Test
+    fun bindingKeysAreOmittedWhenNull() {
+        happyBackend()
+        verify()
+        val c = env.transport.requestsTo(challenges).single().json()
+        assertFalse("no context key", c.members.containsKey("context"))
+        assertFalse("no subject key", c.members.containsKey("subject"))
+
+        env.transport.requests.clear()
+        verify(VerificationOptions(subject = "subj-only"))
+        val subjectOnly = env.transport.requestsTo(challenges).single().json()
+        assertFalse(subjectOnly.members.containsKey("context"))
+        assertEquals("subj-only", subjectOnly.string("subject"))
+    }
+
+    @Test
+    fun longestAllowedBindingValuesAreAccepted() {
+        happyBackend()
+        val max = "A".repeat(128)
+        val charset = "AZaz09._~:-"
+        assertTrue(verify(VerificationOptions(context = max, subject = charset)) is VerificationResult.Verified)
+        val c = env.transport.requestsTo(challenges).single().json()
+        assertEquals(max, c.string("context"))
+        assertEquals(charset, c.string("subject"))
+    }
+
+    @Test
+    fun malformedBindingValuesAreConfigurationInvalidWithoutRequests() {
+        happyBackend()
+        val invalid = listOf("has space", "a".repeat(129), "", "trailing\n", "slash/x", "plus+x", "ünïcode", "a=b")
+        for (value in invalid) {
+            for (options in listOf(VerificationOptions(context = value), VerificationOptions(subject = value))) {
+                val result = verify(options)
+                assertEquals("$options", ResultMapper.local(VerificationReason.CONFIGURATION_INVALID), result)
+                assertNull(result.receipt)
+            }
+        }
+        assertTrue("no request for any malformed value", env.transport.requests.isEmpty())
+        assertEquals(0, env.location.calls.get())
+    }
+
+    @Test
+    fun contextRequiredIsConfigurationInvalid() {
+        env.transport.always(challenges) {
+            textResponse(400, """{"error":{"code":"context_required","message":"This tenant requires a context."}}""")
+        }
+        env.transport.always(verifications) { jsonResponse(200, decisionBody()) }
+        val result = verify()
+        assertEquals(ResultMapper.local(VerificationReason.CONFIGURATION_INVALID), result)
+        assertNull(result.receipt)
+        assertEquals("not retried", 1, env.transport.requestsTo(challenges).size)
+        assertTrue(env.transport.requestsTo(verifications).isEmpty())
+        assertTrue(env.backoff.sleeps.isEmpty())
+    }
+
+    @Test
+    fun otherBadRequestsAreStillInternalError() {
+        env.transport.always(challenges) { textResponse(400, """{"error":{"code":"invalid_request","message":""}}""") }
+        assertEquals(ResultMapper.local(VerificationReason.INTERNAL_ERROR), verify())
+
+        // context_required maps only on a 400 from the challenge request.
+        env.transport.always(challenges) { textResponse(422, """{"error":{"code":"context_required","message":""}}""") }
+        assertEquals(ResultMapper.local(VerificationReason.INTERNAL_ERROR), verify())
+
+        env.transport.always(challenges) { jsonResponse(201, challengeBody()) }
+        env.transport.always(verifications) { textResponse(400, """{"error":{"code":"context_required","message":""}}""") }
+        assertEquals(ResultMapper.local(VerificationReason.INTERNAL_ERROR), verify())
+    }
+
+    @Test
+    fun challengeRestartSendsTheSameBinding() {
+        env.transport.on(challenges, { jsonResponse(201, challengeBody("chl_FIRSTFIRSTFIRST01")) }, { jsonResponse(201, challengeBody("chl_SECONDSECONDSEC02")) })
+        env.transport.on(
+            verifications,
+            { jsonResponse(200, decisionBody("REJECTED", listOf("CHALLENGE_EXPIRED"), challengeId = "chl_FIRSTFIRSTFIRST01")) },
+            { jsonResponse(200, decisionBody("VERIFIED", challengeId = "chl_SECONDSECONDSEC02")) },
+        )
+        assertTrue(verify(VerificationOptions(context = "ctx-1", subject = "subj-1")) is VerificationResult.Verified)
+        val sent = env.transport.requestsTo(challenges).map { it.json() }
+        assertEquals(listOf("ctx-1", "ctx-1"), sent.map { it.string("context") })
+        assertEquals(listOf("subj-1", "subj-1"), sent.map { it.string("subject") })
     }
 }
