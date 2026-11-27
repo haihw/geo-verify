@@ -9,6 +9,7 @@
     "start": "node src/main.ts",
     "demo": "node scripts/demo.ts",
     "hash-key": "node scripts/hash-key.ts",
+    "export-dataset": "node scripts/export-dataset.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json"
   },

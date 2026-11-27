@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import type { StaticRange } from './network/ip-intel.ts';
 import type { Level, Platform } from './protocol/reasons.ts';
 import type { PolicyOverrides } from './risk/policy.ts';
+import { validateModelSpec, type LinearModelSpec } from './risk/shadow.ts';
 
 /**
  * Server configuration (camelCase JSON; see config/dev.json). Secrets are never stored here in
@@ -93,8 +94,29 @@ export interface Config {
     verificationsPerMinutePerIp: number;
     /** App Attest key registrations per IP per day: caps key minting by device farms (T6). Mind carrier-grade NAT. */
     appAttestRegistrationsPerDayPerIp: number;
+    /** `POST /v1/outcomes` requests per tenant per minute (each carries up to 100 outcomes). */
+    outcomesPerMinutePerTenant: number;
   };
   ipIntel: { provider: 'none' } | { provider: 'static'; ranges: StaticRange[] };
+  /**
+   * The learning dataset (docs/backend.md "Data for learning"): a privacy-scrubbed event per
+   * decision and the outcomes customers report. `memory` is lost on restart; `jsonl` writes one
+   * file per UTC day to `directory`; `none` turns collection and `POST /v1/outcomes` off.
+   */
+  events: {
+    store: 'none' | 'memory' | 'jsonl';
+    directory?: string;
+    /** Events and outcomes older than this are deleted. Cover your chargeback window. */
+    retentionMs: number;
+    /**
+     * A file holding at least 32 secret bytes (e.g. `openssl rand -base64 48`), the HMAC key of the
+     * install, account and network pseudonyms. Absent: a random key per process, so pseudonyms do
+     * not join across restarts. Keep it as secret as the signing key; rotating it severs old joins.
+     */
+    pseudonymKeyPath?: string;
+  };
+  /** Candidate models evaluated beside the rules on live traffic; they never change a decision. */
+  shadowModels: LinearModelSpec[];
   tenants: Tenant[];
 }
 
@@ -105,18 +127,24 @@ export const DEFAULTS: Omit<Config, 'tenants'> = {
   retention: { historyMs: 24 * 3600_000, verificationRecordsMs: 24 * 3600_000, attestedSubjectsMs: 90 * 24 * 3600_000 },
   rateLimits: {
     challengesPerMinutePerIp: 30, challengesPerMinutePerClientKey: 0, challengesPerMinutePerInstall: 10,
-    verificationsPerMinutePerIp: 30, appAttestRegistrationsPerDayPerIp: 50,
+    verificationsPerMinutePerIp: 30, appAttestRegistrationsPerDayPerIp: 50, outcomesPerMinutePerTenant: 120,
   },
   ipIntel: { provider: 'none' },
+  events: { store: 'memory', retentionMs: 90 * 24 * 3600_000 },
+  shadowModels: [],
 };
 
 /** A config as written: nested sections may be partial; missing fields take DEFAULTS. */
-export type ConfigInput = Omit<Partial<Config>, 'server' | 'retention' | 'rateLimits'> & {
+export type ConfigInput = Omit<Partial<Config>, 'server' | 'retention' | 'rateLimits' | 'events'> & {
   server?: Partial<Config['server']>;
   retention?: Partial<Config['retention']>;
   rateLimits?: Partial<Config['rateLimits']>;
+  events?: Partial<Config['events']>;
   tenants: Tenant[];
 };
+
+/** A config file: shadow models may also be `{ "path": "models/x.json" }`, relative to the file. */
+type ConfigFile = Omit<ConfigInput, 'shadowModels'> & { shadowModels?: (LinearModelSpec | { path: string })[] };
 
 export function buildConfig(input: ConfigInput): Config {
   const config: Config = {
@@ -125,6 +153,7 @@ export function buildConfig(input: ConfigInput): Config {
     server: { ...DEFAULTS.server, ...input.server },
     retention: { ...DEFAULTS.retention, ...input.retention },
     rateLimits: { ...DEFAULTS.rateLimits, ...input.rateLimits },
+    events: { ...DEFAULTS.events, ...input.events },
   };
   validate(config);
   return config;
@@ -132,7 +161,7 @@ export function buildConfig(input: ConfigInput): Config {
 
 /** Loads a config file; relative paths inside it resolve against the file's directory. */
 export function loadConfig(path: string): Config {
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as ConfigInput;
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as ConfigFile;
   const base = dirname(resolve(path));
   const rel = (p: string | undefined) => (p ? resolve(base, p) : undefined);
   const withPaths = {
@@ -141,6 +170,9 @@ export function loadConfig(path: string): Config {
     appleAppAttestRootCaPath: rel(raw.appleAppAttestRootCaPath),
     appleRootCaG3Path: rel(raw.appleRootCaG3Path),
     playIntegrityServiceAccountPath: rel(raw.playIntegrityServiceAccountPath),
+    events: raw.events ? { ...raw.events, directory: rel(raw.events.directory), pseudonymKeyPath: rel(raw.events.pseudonymKeyPath) } : undefined,
+    shadowModels: (raw.shadowModels ?? []).map((m) =>
+      'path' in m && typeof m.path === 'string' ? JSON.parse(readFileSync(resolve(base, m.path), 'utf8')) as LinearModelSpec : m as LinearModelSpec),
     tenants: (raw.tenants ?? []).map((t) => ({
       ...t,
       apps: (t.apps ?? []).map((app) => {
@@ -161,6 +193,17 @@ function validate(config: Config): void {
     else if (value === 0 && name !== 'challengesPerMinutePerClientKey') problems.push(`rateLimits.${name} must be > 0`);
   }
   if (!Number.isInteger(config.server.maxConnections) || config.server.maxConnections < 1) problems.push('server.maxConnections must be a positive integer');
+  const ev = config.events;
+  if (ev.store !== 'none' && ev.store !== 'memory' && ev.store !== 'jsonl') problems.push('events.store must be none, memory or jsonl');
+  if (ev.store === 'jsonl' && (typeof ev.directory !== 'string' || ev.directory.length === 0)) problems.push('events.store "jsonl" needs events.directory');
+  if (typeof ev.retentionMs !== 'number' || !(ev.retentionMs >= 3600_000)) problems.push('events.retentionMs must be at least one hour');
+  if (!Array.isArray(config.shadowModels) || config.shadowModels.length > 10) problems.push('shadowModels must be a list of at most 10 models');
+  const modelIds = new Set<string>();
+  for (const [i, m] of (Array.isArray(config.shadowModels) ? config.shadowModels : []).entries()) {
+    for (const p of validateModelSpec(m)) problems.push(`shadowModels[${i}]: ${p}`);
+    if (modelIds.has(m?.id)) problems.push(`shadowModels[${i}]: duplicate id ${m.id}`);
+    modelIds.add(m?.id);
+  }
   const clientKeys = new Set<string>();
   for (const t of config.tenants ?? []) {
     if (!t.id) problems.push('tenant without id');

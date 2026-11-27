@@ -32,6 +32,7 @@ npm start           # serves config/dev.json on http://127.0.0.1:8080
 | POST | `/v1/attestations/apple` | client key | Register an App Attest key |
 | POST | `/v1/verifications` | client key | Submit evidence, get a decision |
 | GET | `/v1/verifications/{id}` | `Authorization: Bearer sk_…` | Full record incl. risk score and rules (customer backend) |
+| POST | `/v1/outcomes` | `Authorization: Bearer sk_…` | Report fraud or legitimate outcomes for past verifications ([Data for learning](#data-for-learning)) |
 | GET | `/v1/keys` | none | JWKS for decision tokens |
 | GET | `/healthz` | none | Liveness |
 | GET | `/metrics` | none, enable with `server.metricsEnabled` | Prometheus text. Expose internally only |
@@ -60,8 +61,14 @@ Wire formats: [protocol.md](protocol.md).
 | `rateLimits.challengesPerMinutePerIp`, `verificationsPerMinutePerIp` | Per IPv4 address or IPv6 /64 (defaults 30 / 30) |
 | `rateLimits.challengesPerMinutePerInstall` | Per tenant and install ID (default 10) |
 | `rateLimits.appAttestRegistrationsPerDayPerIp` | App Attest key registrations per IP or /64 per day (default 50). Caps key minting by device farms; raise it if many of your users share a carrier-grade NAT address |
+| `rateLimits.outcomesPerMinutePerTenant` | `POST /v1/outcomes` requests per tenant per minute (default 120, up to 100 outcomes each) |
 | `rateLimits.challengesPerMinutePerClientKey` | Tenant-wide valve, shared by all of a tenant's users, so an attacker can exhaust it and lock everyone out. `0` (default) is off; if you set it, set it high and alert on the `tenant_challenge_valve_tripped` log |
 | `ipIntel` | `{ "provider": "none" }` or a static CIDR table. Plug a commercial provider in via `IpIntelProvider` |
+| `events.store` | `memory` (default, lost on restart), `jsonl` (one file per UTC day in `events.directory`) or `none` (no events, and `/v1/outcomes` is off). See [Data for learning](#data-for-learning) |
+| `events.directory` | For `jsonl`, relative to the config file. `config/dev.json` uses `backend/var/events` (git-ignored) |
+| `events.retentionMs` | Events and outcomes older than this are deleted (default 90 days). Cover the window in which you learn outcomes: card chargebacks can arrive up to 120 days later |
+| `events.pseudonymKeyPath` | At least 32 secret bytes (`openssl rand -base64 48 > secrets/pseudonym.key`): the HMAC key of the install, account and network join keys. Without it they change on every restart. Rotating it severs joins with older events |
+| `shadowModels` | Candidate models that score live traffic beside the rules and decide nothing, inline or `{ "path": "models/x.json" }` ([risk-engine.md](risk-engine.md#shadow-models)). `config/dev.json` loads `config/models/example-candidate.json` |
 | `tenants[]` | `id`, `clientKeys` (`pk_…`), `secretKeySha256` (from `npm run hash-key -- sk_…`), `minimumLevel`, `requireContext`, `apps[]` (platform, appId, Apple `teamId` + `environment`, Android signing-cert digests, optional `minimumLevel`), `policyOverrides` |
 | `tenants[].minimumLevel`, `apps[].minimumLevel` | The client can raise the level, never lower it below these. Pin valuable apps to `high` here rather than trusting the app's configuration |
 | `tenants[].requireContext` | Refuse verification challenges without a `context` from your backend (`400 context_required`), so every token is bound to one of your sessions |
@@ -104,6 +111,50 @@ Create a signing key:
 openssl genpkey -algorithm ed25519 -out secrets/decision-signing.pem
 ```
 
+## Data for learning
+
+Every decision is also written to an event store, and customers report what they later
+learned with `POST /v1/outcomes` ([protocol.md](protocol.md#9-server-to-server-api)).
+Together they are the labelled dataset that rule weights and models are measured and trained
+on. Nothing here changes a live decision.
+
+- **Verification events**, one per decision (hard rejections included): tenant, app, level,
+  decision, public reasons, score, the triggered rules with their details, about 70 named
+  features ([src/events/features.ts](../backend/src/events/features.ts): fix accuracy, age and
+  provider, mock flags, attestation status and Play verdicts, IP-to-fix distance, carrier and
+  IP country, motion statistics, distance and speed since the last verified location,
+  per-dimension scores, …), join keys, and each shadow model's answer.
+- **Join keys**: install, account (`subject`) and network (IPv4 /24, IPv6 /48) as
+  HMAC-SHA256 pseudonyms scoped to the tenant, plus a ~11 km location cell. They let a later
+  job count how many installs share a network or how often an account changes device,
+  without storing the identifiers.
+- **Outcomes**: label, category, source, when observed and when received. The latest wins.
+- **Shadow models** ([risk-engine.md](risk-engine.md#shadow-models)) score every request. The
+  metric `geoverify_shadow_decisions_total{model,agrees}` shows how often each agrees with the
+  live decision.
+
+Export a training table, with an evaluation on the labelled rows:
+
+```bash
+npm run export-dataset -- --dir var/events --out dataset.csv --labelled-only
+```
+
+One row per verification: identity columns, `label` (1 fraud, 0 legitimate, empty when
+unlabelled), one `r_<rule>` column per rule (0 or 1), one `f_<feature>` column per feature,
+and each shadow model's score and decision. The summary gives precision, recall and
+false-positive rate for the live decisions and each shadow model (flagged = `SUSPICIOUS` or
+`REJECTED`). `--format jsonl`, `--tenant` and `--since YYYY-MM-DD` are also available.
+`npm run demo` leaves a small labelled example in `var/events`.
+
+The JSONL store suits a pilot on one instance: it appends one line per event and keeps an
+in-memory index of the verification IDs within retention. Beyond that, implement
+`EventStore` ([src/events/store.ts](../backend/src/events/store.ts)) on a warehouse
+(ClickHouse, BigQuery) or a queue in front of one.
+
+Not built yet: pooling join keys across tenants (shared device, network and location
+reputation), which needs customer consent in the contract and its own key; the training jobs;
+and models served on live traffic (shadow models are in-process linear models).
+
 ## Production checklist
 
 With `NODE_ENV=production` the backend runs a preflight (`src/security/preflight.ts`) and
@@ -112,7 +163,7 @@ With `NODE_ENV=production` the backend runs a preflight (`src/security/preflight
 `pk_test_` client keys, with an iOS app on the App Attest `development` environment, or with an
 Android app that accepts any signing certificate. It logs warnings for the rest: no IP
 intelligence, App Attest or Play Integrity not configured, tenants that allow unattested results
-or do not require a context, and in-memory stores.
+or do not require a context, in-memory stores, and an in-memory or unkeyed event store.
 
 - [ ] TLS everywhere (`server.tls` or a TLS proxy in `trustedProxies`).
 - [ ] `signingKeyPath` set; key stored in a secret manager; rotation plan (publish the new key in JWKS before switching).
@@ -129,6 +180,8 @@ or do not require a context, and in-memory stores.
 - [ ] No `unattested: "allow"` override unless unattested results are acceptable for that tenant.
 - [ ] `/metrics` reachable only from monitoring.
 - [ ] Calibrate rule weights and thresholds on labelled device data ([risk-engine.md](risk-engine.md)).
+- [ ] `events.store: "jsonl"` (or a warehouse `EventStore`), `events.pseudonymKeyPath` from the secret manager, the events directory readable only by the service and the data team, encrypted at rest, and `events.retentionMs` written into the customer agreement.
+- [ ] Customers send outcomes (`POST /v1/outcomes`) from the first day of a pilot: labels are what any later model is built on.
 
 ## Verified vs. not verified here
 

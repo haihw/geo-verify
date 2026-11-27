@@ -1,0 +1,25 @@
+{
+  "_comment": "An example of the shadow-model format, not a trained model: the live rule weights with stricter network checks and one categorical feature. A training job would write a file like this from labelled outcomes (npm run export-dataset).",
+  "id": "example-stricter-network",
+  "kind": "linear",
+  "link": "identity",
+  "intercept": 0,
+  "weights": {
+    "rule:location.simulated": 60,
+    "rule:location.teleport": 45,
+    "rule:history.impossible_travel": 45,
+    "rule:integrity.emulator": 40,
+    "rule:integrity.root_or_jailbreak": 35,
+    "rule:integrity.hooking": 50,
+    "rule:integrity.tamper": 50,
+    "rule:attestation.unattested": 30,
+    "rule:attestation.downgrade": 30,
+    "rule:network.anonymizer": 30,
+    "rule:network.ip_location_mismatch": 30,
+    "rule:network.timezone_mismatch": 15,
+    "rule:movement.flat_signal": 25,
+    "rule:clock.skew": 20,
+    "feature:ip_carrier_country_match=false": 15
+  },
+  "thresholds": { "suspicious": 30, "reject": 80 }
+}

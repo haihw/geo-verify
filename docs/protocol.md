@@ -464,6 +464,30 @@ case the SDK does not contact the backend.
   the full record: decision, public reasons, `risk_score` (0–100), triggered
   `signals` (internal rule IDs with dimension and weight), assurance,
   `verification_level`, `context`, `subject`, timestamps.
+- `POST /v1/outcomes` with `Authorization: Bearer sk_…` → report what you later learned
+  about verifications (confirmed fraud, chargebacks, cleared reviews):
+
+  ```json
+  { "outcomes": [
+      { "verification_id": "ver_…", "label": "fraud", "category": "location_spoofing",
+        "source": "chargeback", "observed_at_ms": 1795700000000 }
+  ] }
+  ```
+
+  `verification_id` is the token's `jti`. `label` is `fraud` or `legitimate` (required).
+  `category`, only with `fraud`: `location_spoofing`, `account_sharing`, `device_farm`,
+  `payment_fraud`, `promo_abuse`, `other`. `source`: `manual_review`, `chargeback`,
+  `user_report`, `automated_rule`, `other` (default). `observed_at_ms`: when you learned it
+  (default now; not before the verification, not in the future). 1–100 items per request.
+  There is no free-text field, and unknown fields are ignored, never stored.
+
+  `200` → `{ "accepted": 1, "rejected": 0, "results": [ { "index": 0, "verification_id": "ver_…", "status": "accepted" } ] }`.
+  Each `status` is `accepted`, `unknown_verification` (not this tenant's, or older than the
+  server's event retention) or `invalid` (with `error`). The latest label for a verification
+  wins: send a correction the same way, and resending a batch is safe. Errors: `400` for a
+  malformed batch, `404 outcomes_disabled` when the server keeps no events, `429` per tenant,
+  `503 storage_unavailable` (retry). Labels never change a decision; they are what rules and
+  models are measured and retrained on.
 - `GET /v1/keys` → JWKS for decision tokens (no auth).
 - `GET /healthz` → `{ "status": "ok" }`.
 

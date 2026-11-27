@@ -9,7 +9,7 @@
 │    (sdk-ios,         │ ◀────────────────── │  service     verifiers     validator  engine │
 │     sdk-android)     │   decision + token  │                     │                        │
 └──────────┬───────────┘                     │  stores: challenges, App Attest keys,        │
-           │ decision_token                  │  verifications, location history             │
+           │ decision_token                  │  verifications, history, events + outcomes   │
            ▼                                 └──────────────┬───────────────────────────────┘
 ┌──────────────────────┐   sk_ secret key or JWKS           │ Apple root CA (App Attest)
 │ Customer backend     │ ◀──────────────────────────────────┤ Google decodeIntegrityToken
@@ -85,13 +85,15 @@ Every collector sits behind an interface so the orchestrator is unit-tested with
 | `src/attestation/google/` | Play Integrity verdict evaluation, Google API decoder |
 | `src/network/` | IP intelligence provider interface + static CIDR table |
 | `src/history/` | Recent verified locations per install |
-| `src/risk/` | Policies, rules, engine |
+| `src/risk/` | Policies, rules, engine, shadow models |
 | `src/verification/` | The pipeline and the verification record store |
+| `src/events/` | Learning dataset: features, pseudonymous keys, event store, outcomes API, dataset export |
 | `src/token/` | Decision-token signing and JWKS |
 | `src/ratelimit/`, `src/observability/` | Token buckets, metrics, structured logs |
 
 Storage is in memory behind async interfaces (`ChallengeStore`, `AppAttestKeyStore`,
-`VerificationStore`, `HistoryStore`). For more than one instance, back them with a shared
+`VerificationStore`, `HistoryStore`); events and outcomes go to an `EventStore` (memory, or
+daily JSONL files). For more than one instance, back them with a shared
 store (Redis/Postgres). `ChallengeStore.consume` and `AppAttestKeyStore.advanceCounter`
 must stay atomic, because they are the replay boundary.
 

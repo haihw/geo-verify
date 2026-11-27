@@ -32,10 +32,19 @@ minute, or up to a day for the App Attest registration limit.
 | Installs and `subject`s that attested | 90 days since the last attestation (`retention.attestedSubjectsMs`) | The identifier and a timestamp, nothing else. Detects an install or account that stops attesting |
 | App Attest public keys + counters | Lifetime of the key | Public keys only |
 | App Attest receipt + risk metric per key | Lifetime of the key | Apple's receipt for the key and one number: keys attested for this app on the device in 30 days |
+| Verification events: decision, reasons, triggered rules, score, features, join keys, shadow-model results | 90 days (`events.retentionMs`) | For measuring and training rules and models. No coordinates finer than a ~11 km cell, no IP address, and no install ID, account handle, context, evidence or token in clear. Install, account and network (/24 or /48) keys are tenant-scoped HMAC pseudonyms |
+| Outcomes reported by the customer: label, category, source, two timestamps | 90 days (`events.retentionMs`) | Enumerations only: there is no free-text field |
 
 **At Apple:** with DeviceCheck flags on, Apple stores two bits per device for the customer's developer team
 (and the month they last changed). GeoVerify sets one of them only after a hard-fraud rejection; the bit
 says nothing else about the user. Apple does not tell the developer which device it is.
+
+Events are pseudonymous, not anonymous: whoever holds the pseudonym key
+(`events.pseudonymKeyPath`) can test a guessed install ID or account handle against them,
+so the key is kept like the signing key, and the events are personal data where the GDPR or
+similar laws apply. Their purpose is fraud prevention for the tenant that sent them. Using
+them across tenants (shared reputation) is not built and would need each customer's
+agreement. `events.store: "none"` turns collection off.
 
 Logs carry decision metadata (tenant, verification ID, decision, reason and rule codes,
 latency), never coordinates, IPs, evidence or tokens. Metrics are aggregate counters.

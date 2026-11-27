@@ -41,13 +41,15 @@ server.listen(config.server.port, config.server.host, () => {
     host: config.server.host, port: config.server.port, tls: Boolean(tls), tenants: config.tenants.length,
     app_attest: Boolean(services.attestationDeps.appleRootCa), play_integrity: Boolean(services.attestationDeps.playIntegrity),
     app_attest_risk_metric: Boolean(services.riskMetric), device_check_flags: Boolean(services.deviceCheck),
+    events: config.events.store, shadow_models: services.shadowModels.map((m) => m.id),
   });
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     services.logger.info('shutting_down', { signal });
-    server.close(() => process.exit(0));
+    // Let queued event writes land before exiting.
+    server.close(() => void services.events.flush().finally(() => process.exit(0)));
     setTimeout(() => process.exit(1), 5000).unref();
   });
 }

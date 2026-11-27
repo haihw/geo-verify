@@ -1,5 +1,7 @@
 // End-to-end demo without a phone: starts the backend in-process, plays the SDK's part with the
 // shared sample evidence (test-vectors/evidence), and prints each decision.
+// Then reports outcomes for those verifications, as a customer backend would, so the event store
+// under backend/var/events holds a small labelled dataset (npm run export-dataset -- --dir var/events).
 // Usage: npm run demo
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -40,10 +42,27 @@ async function run(sample: string, level: 'standard' | 'high' = 'standard') {
   const jwks: any = await (await fetch(`${base}/v1/keys`)).json();
   const claims = verifyDecisionToken(result.decision_token, jwks, Math.floor(Date.now() / 1000));
   console.log(`${sample.padEnd(32)} level=${level.padEnd(8)} → ${result.decision.padEnd(16)} ${JSON.stringify(result.reasons)}  token ${claims ? 'verified' : 'INVALID'}`);
+  return result as { verification_id: string };
 }
 
+const results: { sample: string; id: string }[] = [];
 for (const sample of ['ios-valid.json', 'android-valid.json', 'android-mock-location.json', 'ios-jailbroken.json', 'ios-permission-denied.json', 'ios-approximate-only.json', 'android-emulator-teleport.json']) {
-  await run(sample);
+  results.push({ sample, id: (await run(sample)).verification_id });
 }
-await run('ios-valid.json', 'high');
+results.push({ sample: 'ios-valid.json', id: (await run('ios-valid.json', 'high')).verification_id });
+
+// What the customer learned later (made up for the demo: the spoofing samples were fraud).
+const spoofed = /mock-location|emulator-teleport/;
+const outcomes: any = await (await fetch(`${base}/v1/outcomes`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', authorization: 'Bearer sk_test_localdev_only' },
+  body: JSON.stringify({
+    outcomes: results.map(({ sample, id }) => spoofed.test(sample)
+      ? { verification_id: id, label: 'fraud', category: 'location_spoofing', source: 'manual_review' }
+      : { verification_id: id, label: 'legitimate', source: 'manual_review' }),
+  }),
+})).json();
+await services.events.flush();
+console.log(`\noutcomes reported: ${outcomes.accepted} accepted, ${outcomes.rejected} rejected`);
+if (config.events.store === 'jsonl') console.log(`events in ${config.events.directory}; export them with: npm run export-dataset -- --dir ${config.events.directory}`);
 server.close();

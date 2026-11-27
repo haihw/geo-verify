@@ -52,6 +52,12 @@ export function productionPreflight(config: Config): { problems: string[]; warni
   if (config.tenants.some((t) => t.apps.some((a) => a.platform === 'android')) && !config.playIntegrityServiceAccountPath) {
     warnings.push('playIntegrityServiceAccountPath is not set: Android verifications stay unattested');
   }
+  if (config.events.store === 'memory') {
+    warnings.push('events.store is "memory": verification events and reported outcomes are lost on restart; use "jsonl" or a warehouse-backed EventStore');
+  }
+  if (config.events.store !== 'none' && !config.events.pseudonymKeyPath) {
+    warnings.push('events.pseudonymKeyPath is not set: install, account and network join keys change on every restart');
+  }
   warnings.push(
     'challenge, App Attest key, history and verification stores are in memory: run a single instance, and back them with a shared store whose consume and counter updates are atomic before scaling out',
   );

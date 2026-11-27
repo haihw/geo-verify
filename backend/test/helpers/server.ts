@@ -12,6 +12,7 @@ export const CLIENT_KEY = 'pk_test_alpha';
 export const OTHER_CLIENT_KEY = 'pk_test_beta';
 export const GAMMA_CLIENT_KEY = 'pk_test_gamma';
 export const SECRET_KEY = 'sk_test_alpha_secret';
+export const BETA_SECRET_KEY = 'sk_test_beta_secret';
 export const TEAM_ID = 'ABCDE12345';
 export const APP_ID = 'com.example.geoapp';
 /** Gamma's second iOS app, pinned to `high` (TenantApp.minimumLevel). */
@@ -19,6 +20,7 @@ export const HIGH_APP_ID = 'com.example.geoapp.vault';
 
 export function testTenants(): Tenant[] {
   const hash = createHash('sha256').update(SECRET_KEY).digest('hex');
+  const betaHash = createHash('sha256').update(BETA_SECRET_KEY).digest('hex');
   const apps: Tenant['apps'] = [
     { platform: 'ios', appId: APP_ID, apple: { teamId: TEAM_ID, environment: 'development' } },
     { platform: 'android', appId: APP_ID, android: { certificateSha256Digests: [] } },
@@ -27,7 +29,7 @@ export function testTenants(): Tenant[] {
     // The API tests submit without attestation (no Apple or Google here), so alpha allows unattested
     // results at standard. The default (T1) is covered by tenant gamma.
     { id: 'alpha', name: 'Alpha', clientKeys: [CLIENT_KEY], secretKeySha256: [hash], minimumLevel: 'standard', apps, policyOverrides: { standard: { unattested: 'allow' } } },
-    { id: 'beta', name: 'Beta', clientKeys: [OTHER_CLIENT_KEY], secretKeySha256: [], minimumLevel: 'high', apps },
+    { id: 'beta', name: 'Beta', clientKeys: [OTHER_CLIENT_KEY], secretKeySha256: [betaHash], minimumLevel: 'high', apps },
     // Default policies, a backend-issued context on every verification, and an app pinned to high.
     {
       id: 'gamma', name: 'Gamma', clientKeys: [GAMMA_CLIENT_KEY], secretKeySha256: [], minimumLevel: 'standard', requireContext: true,

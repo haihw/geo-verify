@@ -16,7 +16,7 @@ the binding itself changes, which is a protocol version change).
 
 | Suite | Command | Tests |
 |---|---|---|
-| Backend | `cd backend && npm test` | 156 (protocol, schema, rules, decision vectors, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config) |
+| Backend | `cd backend && npm test` | 187 (protocol, schema, rules, decision vectors, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config, event store and features, outcomes API, shadow models, dataset export) |
 | iOS SDK | `swift test --package-path sdk-ios` | 159 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
 | Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 135 + 6 interop (JUnit, JVM, fakes for hardware) |
 | SDK ↔ backend interop | `scripts/interop.sh android\|ios\|all` | 6 per platform |

@@ -9,6 +9,9 @@ import { AttestationVerifier } from './attestation/verifier.ts';
 import { ChallengeService } from './challenge/service.ts';
 import { InMemoryChallengeStore } from './challenge/store.ts';
 import type { Config, TenantApp } from './config.ts';
+import { Pseudonymizer } from './events/features.ts';
+import { OutcomeService } from './events/outcomes.ts';
+import { InMemoryEventStore, JsonlEventStore, noEventStore, type EventStore } from './events/store.ts';
 import { InMemoryAttestedStore } from './history/attested.ts';
 import { InMemoryHistoryStore } from './history/store.ts';
 import { noIpIntel, StaticIpIntelProvider, type IpIntelProvider } from './network/ip-intel.ts';
@@ -16,6 +19,7 @@ import { jsonLogger, type Logger } from './observability/log.ts';
 import { Metrics } from './observability/metrics.ts';
 import { TokenBucketLimiter } from './ratelimit/token-bucket.ts';
 import { RiskEngine } from './risk/engine.ts';
+import { LinearShadowModel, type ShadowModel } from './risk/shadow.ts';
 import { DecisionSigner } from './token/signer.ts';
 import { systemClock, type Clock } from './util/clock.ts';
 import { InMemoryVerificationStore } from './verification/store.ts';
@@ -40,6 +44,10 @@ export interface Services {
   riskMetric: AppAttestRiskMetric | null;
   /** null unless a tenant app opts into DeviceCheck flags. */
   deviceCheck: DeviceCheckFlags | null;
+  /** Verification events and reported outcomes (the learning dataset). */
+  events: EventStore;
+  outcomeService: OutcomeService;
+  shadowModels: ShadowModel[];
   limits: {
     challengesPerIp: TokenBucketLimiter;
     /** null: the tenant-wide valve is off (`challengesPerMinutePerClientKey: 0`). */
@@ -47,6 +55,7 @@ export interface Services {
     challengesPerInstall: TokenBucketLimiter;
     verificationsPerIp: TokenBucketLimiter;
     appAttestRegistrationsPerIp: TokenBucketLimiter;
+    outcomesPerTenant: TokenBucketLimiter;
   };
   /** Periodic cleanup of expired in-memory state. */
   sweep(): void;
@@ -64,6 +73,20 @@ export interface ServiceOverrides {
   appleServerApi?: AppleServerApi;
   /** Replaces loading the tenant apps' `.p8` keys from disk. */
   appleCredentials?: AppleCredentials;
+  events?: EventStore;
+  pseudonymizer?: Pseudonymizer;
+}
+
+/** The pseudonym key from `events.pseudonymKeyPath` (a trailing newline is not part of it). */
+function loadPseudonymizer(config: Config, logger: Logger): Pseudonymizer {
+  const path = config.events.pseudonymKeyPath;
+  if (path) {
+    let key = readFileSync(path);
+    while (key.length > 0 && (key[key.length - 1] === 0x0a || key[key.length - 1] === 0x0d)) key = key.subarray(0, -1);
+    return new Pseudonymizer(key);
+  }
+  if (config.events.store !== 'none') logger.warn('ephemeral_pseudonym_key', { note: 'event join keys change on every restart; set events.pseudonymKeyPath' });
+  return Pseudonymizer.ephemeral();
 }
 
 /** Loads each tenant app's DeviceCheck key once, at startup, so a bad path fails fast. */
@@ -117,10 +140,17 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
   const deviceCheck = withKey.some((a) => a.apple?.deviceCheckFlag)
     ? new DeviceCheckFlags({ api: appleApi, credentials, clock, logger, metrics })
     : null;
+  const events = o.events ?? (
+    config.events.store === 'jsonl'
+      ? new JsonlEventStore({ directory: config.events.directory!, retentionMs: config.events.retentionMs, nowMs: clock.nowMs(), logger, metrics })
+      : config.events.store === 'memory' ? new InMemoryEventStore({ retentionMs: config.events.retentionMs }) : noEventStore);
+  const pseudonymizer = o.pseudonymizer ?? loadPseudonymizer(config, logger);
+  const shadowModels: ShadowModel[] = config.shadowModels.map((spec) => new LinearShadowModel(spec));
   const attestationDeps = { clock, appAttestKeys, appleRootCa, playIntegrity, maxTokenAgeMs: config.challengeTtlMs + 60_000, riskMetric, attested };
   const verificationService = new VerificationService({
     clock, challenges: challengeStore, verifications: verificationStore, attestation: new AttestationVerifier(attestationDeps),
     ipIntel, history, attested, engine: new RiskEngine(), signer, metrics, logger, tokenTtlSeconds: config.decisionTokenTtlSeconds, deviceCheck,
+    events, pseudonymizer, shadowModels,
   });
   const r = config.rateLimits;
   const limits = {
@@ -129,18 +159,21 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
     challengesPerInstall: new TokenBucketLimiter({ perMinute: r.challengesPerMinutePerInstall }),
     verificationsPerIp: new TokenBucketLimiter({ perMinute: r.verificationsPerMinutePerIp }),
     appAttestRegistrationsPerIp: new TokenBucketLimiter({ perMinute: r.appAttestRegistrationsPerDayPerIp / 1440, burst: r.appAttestRegistrationsPerDayPerIp }),
+    outcomesPerTenant: new TokenBucketLimiter({ perMinute: r.outcomesPerMinutePerTenant }),
   };
 
   return {
     config, clock, logger, metrics, signer, challengeStore,
     challengeService: new ChallengeService({ store: challengeStore, clock, ttlMs: config.challengeTtlMs, deviceCheckEnabled: (app) => deviceCheck?.enabledFor(app) ?? false }),
-    verificationStore, verificationService, appAttestKeys, attestationDeps, history, attested, riskMetric, deviceCheck, limits,
+    verificationStore, verificationService, appAttestKeys, attestationDeps, history, attested, riskMetric, deviceCheck, events, shadowModels, limits,
+    outcomeService: new OutcomeService({ events, clock, metrics, logger }),
     sweep() {
       const now = clock.nowMs();
       challengeStore.sweep(now);
       verificationStore.sweep(now);
       history.sweep(now);
       attested.sweep(now);
+      events.sweep(now);
       for (const l of Object.values(limits)) l?.sweep(now);
     },
   };

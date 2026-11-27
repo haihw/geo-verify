@@ -135,6 +135,37 @@ changes device behaviour on the next verification, with no app release.
   real-device data before production; track false positives per rule
   (`GET /v1/verifications/{id}` exposes the triggered rules).
 
+## Shadow models
+
+A shadow model scores every live request beside the rules and decides nothing. Its score and
+decision are stored with the verification event, so it can be compared with the live decision
+(metric `geoverify_shadow_decisions_total{model,agrees}`) and with the outcomes customers
+report (`npm run export-dataset`, [backend.md](backend.md#data-for-learning)) before anyone
+switches to it. This is how re-calibrated weights or a trained model earn their way in.
+
+Format (`shadowModels` in the config, inline or `{ "path": "…" }`; example in
+`backend/config/models/example-candidate.json`):
+
+```json
+{ "id": "weights-2026-12", "kind": "linear", "link": "logistic", "intercept": -3.2,
+  "weights": { "rule:network.anonymizer": 1.4, "feature:ip_fix_distance_km": 0.0004,
+               "feature:loc_provider=network": 0.8 },
+  "thresholds": { "suspicious": 30, "reject": 80 } }
+```
+
+- `rule:<id>` adds its weight when the rule fired. `feature:<name>` multiplies the feature's
+  value (true is 1, false 0; null or text add nothing). `feature:<name>=<value>` adds its
+  weight when a categorical feature has that value. Feature names are the dataset's columns
+  without the `f_` prefix.
+- `identity` clamps the sum to 0–100. `logistic` gives 100 × sigmoid(sum), a probability in
+  percent: the output of a logistic regression trained on the exported dataset.
+- Hard rules keep their precedence: any `reject` signal is `REJECTED` and any `unable`
+  signal `UNABLE_TO_VERIFY`, whatever the model says. A model only replaces the weighted
+  score. A `rule:` key adds one fixed weight; graded rules (one jump or two, Tor or VPN) can
+  be told apart through features such as `dim_location` and `dim_network`.
+- Models run in process once the decision is made, up to 10 of them; one that throws is
+  recorded as failed and affects nothing else.
+
 ## Adding a rule
 
 1. Add a `Rule` (pure function of `RiskContext`) under `backend/src/risk/rules/`.

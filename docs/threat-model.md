@@ -67,6 +67,8 @@ Ranked by impact on decision integrity, then availability.
 | T11 | Low | Resource limits: rate-limiter maps grow with distinct keys; no connection cap | Fixed |
 | T12 | Low | Decision tokens carry precise location through the app and customer logs | Open |
 | T13 | Low | CI and build supply chain not pinned | Open |
+| T14 | Medium | The event store is a new long-lived dataset (pseudonymous keys, coarse location, 90 days) | Mitigated by design; access control is deployment work |
+| T15 | Low | Outcome labels are customer-supplied: a tenant can mislabel its own verifications | Accepted while labels change no decision |
 
 ### T1. Attestation downgrade at `standard` (verified)
 
@@ -293,6 +295,28 @@ GitHub Actions are pinned by tag (`@v4`), not by commit SHA. The Gradle wrapper 
 `distributionSha256Sum`. There is no wrapper validation or dependency scanning. The backend
 has no runtime dependencies, which is a strength. *Fix:* pin SHAs, add the checksum and
 `gradle/actions/wrapper-validation`, and add Dependabot.
+
+### T14. The event store as a target (design)
+
+Verification events are kept for 90 days by default for measuring and training models. They
+hold no coordinates finer than ~11 km, no IP address, and no install ID, account handle,
+context, evidence or token in clear, but they are pseudonymous personal data, and anyone
+holding the pseudonym key can test a guessed install ID or account handle against the join
+keys. *In place:* files are created `0600`; the pseudonym key is a separate secret
+(`events.pseudonymKeyPath`); keys are tenant-scoped; retention deletes whole day files;
+outcomes have no free-text field; a broken store never fails a verification. *Deployment:*
+keep the key in the secret manager, restrict the directory or warehouse to the service and
+the data team, encrypt it at rest, and state the retention in the customer agreement.
+
+### T15. Label poisoning (design)
+
+Outcomes come from the customer's backend and are taken as given: a tenant, or anyone holding
+its secret key, can label fraud as legitimate or the reverse. Today labels only feed offline
+evaluation and training for that tenant, so the harm is a misleading report. *Before* one
+tenant's labels influence another tenant's decisions (pooled models or shared reputation):
+weight each tenant's labels by how well they agree with the others and with hard evidence,
+cap any one tenant's share, and prefer strong sources (`chargeback`, `manual_review`) over
+weak ones (`user_report`).
 
 ## 5. Customer-integration risks
 
