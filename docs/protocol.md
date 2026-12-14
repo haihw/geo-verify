@@ -313,6 +313,27 @@ Every indicator is **supplementary**: it raises risk, never proves integrity, an
 capable attacker can hide it. Hardware-backed attestation (§7) is the primary
 integrity signal.
 
+#### Stronger device-integrity protection: coming soon (not yet available)
+
+The checks above look for well-known traces (files, build properties, library names). Current
+hiding tools defeat them: Magisk DenyList and Shamiko on Android, and rootless jailbreaks
+(Dopamine, palera1n) with hiding tweaks on iOS. On iOS they are the only jailbreak signal, since
+App Attest does not see the OS state. Stronger protection is planned. **None of it ships today,
+and none of the codes or fields below are sent yet.**
+
+| Planned | Platform | What it adds |
+|---|---|---|
+| Android Key Attestation, verified by the backend | Android | The SDK creates a hardware-backed key bound to the challenge and sends its certificate chain. The backend checks the chain against Google's hardware attestation roots and the revocation list, then reads the device's own report of whether the **bootloader is locked** and the **boot is verified**. An unlocked bootloader then shows up even when every root trace is hidden. This adds an attestation field in a new minor schema version; older backends ignore it |
+| Harder-to-hide on-device checks | both | Android: file checks done in native code through direct system calls, so hooked Java and libc calls cannot hide them; Zygisk and LSPosed traces; mount-namespace inconsistencies; SELinux not enforcing. iOS: a sandbox `fork()` test, suspicious symbolic links in system paths, and a wider list of tweak loaders and injected libraries. New indicator codes in the existing `root.` / `jailbreak.` / `hooking.` categories, which current backends already accept |
+| Optional in-app protection (RASP) adapter | both | An integration point so an app that already uses a runtime-protection product (for example freeRASP, Guardsquare or Promon) can pass its findings into the evidence as indicator codes. The GeoVerify SDKs themselves stay free of third-party dependencies |
+
+The new signals add risk like today's indicators (AGENT.md §18: never treat jailbreak detection as
+absolute), and only Key Attestation is hardware-backed. Each will be tested on real rooted and
+jailbroken devices with hiding tools enabled before release (docs/testing.md, device lab).
+Until then, on Android require Play Integrity's `strong` verdict for high-value flows; on iOS
+rely on the App Attest risk metric, DeviceCheck flags and the cross-checks (Wi-Fi/cell, IP,
+history, clock).
+
 ### 6.3 DeviceCheck token (schema 1.1, iOS)
 
 Schema 1.1 adds one optional top-level section. Both SDKs now emit schema 1.2 (§6.4), which

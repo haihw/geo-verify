@@ -214,7 +214,10 @@ receipt refreshes). Key registrations are capped per IP or /64 per day
 is opt-in at both levels: AGENT.md §18 forbids treating jailbreak detection as absolute, and
 at `high` those indicators already exceed `suspiciousScore`, so they never verify there.
 Remaining: a well-hidden jailbreak with a genuine app can still sign fabricated evidence;
-only device reputation and cross-request checks catch it.
+only device reputation and cross-request checks catch it. *Planned, not yet available:*
+harder-to-hide jailbreak checks and an optional RASP adapter (docs/protocol.md §6.2,
+"Stronger device-integrity protection"). They raise the cost but cannot close this gap,
+because no hardware signal reports the iOS boot state to apps.
 
 ### T7. Android: verdict signals left unused (verified)
 
@@ -235,7 +238,10 @@ licensing fields are parsed (`playSignals`) and scored: `attestation.play_device
 `attestation.play_app_access` (`UNKNOWN_CONTROLLING` 20) and, with `requirePlayLicense`,
 `attestation.play_licensing` (40). `minimumDeviceTier: "strong"` was already a per-tenant
 override. Remaining: the weights are first guesses and none of this has met a real Google
-verdict yet.
+verdict yet. *Planned, not yet available:* Android Key Attestation checked by the backend
+(bootloader lock and verified-boot state from the device's secure hardware), which does not rely
+on the Play verdict that hiding modules fake (docs/protocol.md §6.2, "Stronger device-integrity
+protection"). Leaked attestation keyboxes remain a residue; the revocation list narrows it.
 
 ### T8. Production configuration is not enforced (verified)
 

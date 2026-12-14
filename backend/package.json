@@ -2,6 +2,7 @@
   "name": "geoverify-backend",
   "version": "0.1.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "GeoVerify verification backend: challenges, attestation verification, risk engine, signed decisions.",
   "type": "module",
   "engines": { "node": ">=24" },

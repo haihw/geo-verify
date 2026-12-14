@@ -1,4 +1,11 @@
-# GeoVerify: location verification and anti-spoofing SDK
+# GeoVerify: location verification and anti-spoofing SDK (proof of concept)
+
+> [!WARNING]
+> **This is a proof of concept, not a production product.** It has not been tested on physical
+> phones, against real spoofing tools, or with Apple's and Google's live attestation services.
+> Its detection and false-positive rates are unknown, and its rule weights are uncalibrated.
+> It has had no independent security review. Do not use it to make real decisions about people,
+> money or access. Read the [disclaimer](#disclaimer) before using any part of it.
 
 GeoVerify checks whether a device's reported location can be trusted. The mobile SDKs
 collect evidence from independent sources: GPS/GNSS fixes and OS mock flags, hardware
@@ -16,6 +23,7 @@ The product requirements and engineering rules are in [AGENT.md](AGENT.md).
 
 | Path | What |
 |---|---|
+| [`LICENSE.md`](LICENSE.md) | PolyForm Noncommercial License 1.0.0: free for noncommercial use; commercial use needs a separate licence ([Licensing](#licensing)) |
 | [`AGENT.md`](AGENT.md) | Product spec and engineering rules |
 | [`docs/protocol.md`](docs/protocol.md) | Wire protocol v1: challenge, binding, evidence, decisions, reason codes |
 | [`docs/sdk-api.md`](docs/sdk-api.md) | The public SDK API, shared by iOS and Android |
@@ -111,10 +119,83 @@ Roadmap phases are those of [AGENT.md §17](AGENT.md#17-development-roadmap).
 | Phase | State |
 |---|---|
 | 1 Foundation | Done: structure, public API, GPS collection, mock detection, IP/GPS comparison, verification API, schema, risk engine. Invalid and expired challenges are rejected |
-| 2 Device security | Implemented: App Attest (client + server), Play Integrity (client + server verdict evaluation), root/jailbreak/emulator/hooking indicators, replay protection, Apple device reputation on iOS (App Attest risk metric, opt-in DeviceCheck device flags). **Not yet exercised against real Apple/Google services** |
+| 2 Device security | Implemented: App Attest (client + server), Play Integrity (client + server verdict evaluation), root/jailbreak/emulator/hooking indicators (basic; stronger protection [coming soon](docs/protocol.md#stronger-device-integrity-protection-coming-soon-not-yet-available), not yet available), replay protection, Apple device reputation on iOS (App Attest risk metric, opt-in DeviceCheck device flags). **Not yet exercised against real Apple/Google services** |
 | 3 Advanced detection | Partial: in-request teleport, motion/location consistency, server-side impossible travel, clock checks. Missing: GNSS raw-measurement analysis, false-positive measurement on real cohorts |
 | 4 Production hardening | Started: docs, CI workflow, sample evidence, sample apps (simulator and emulator only so far). Missing: shared storage, a real IP intelligence provider, battery/performance profiling, release process |
 
 Before production: run the device-security path on real hardware, replace the in-memory
 stores, plug in IP intelligence, and calibrate the rule weights on labelled data
 ([production checklist](docs/backend.md#production-checklist)).
+
+## Licensing
+
+GeoVerify is **source-available, not open source**. It is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+- **Free, for noncommercial purposes:**
+  - personal research, experiments, testing, study and hobby projects, as long as no commercial
+    application is anticipated
+  - use by charities, educational institutions, public research organisations, public safety
+    and health organisations, environmental protection organisations and government
+    institutions, however they are funded
+
+  The licence text defines these terms. Free use covers using, changing and sharing the code.
+- **Commercial use needs a separate commercial licence from the copyright holder.** That
+  includes:
+  - a company trying GeoVerify out for one of its products
+  - building the SDK into an app or service a business uses or sells
+  - running the backend for paying customers
+  - offering GeoVerify as a service
+
+  To ask for one, contact Hai Hw through the GitHub repository
+  [haihw/geo-verify](https://github.com/haihw/geo-verify).
+- **Passing it on:** anyone who gets a copy of any part of GeoVerify from you, including the
+  SDKs inside an app you distribute, must also get the licence terms (or their URL) and the
+  `Required Notice:` line at the top of [`LICENSE.md`](LICENSE.md).
+
+This summary is for convenience only. If it differs from [`LICENSE.md`](LICENSE.md), the licence
+governs.
+
+## Disclaimer
+
+GeoVerify is a **proof of concept** built to explore and demonstrate an approach to location
+verification. It is shared for evaluation, discussion and further development only.
+
+- **Not production-ready.** It has no releases or version guarantees, and the protocol, schema,
+  APIs and SDKs may change incompatibly at any time. The backend keeps its state in memory, uses a
+  single signing key, and ships development configs whose keys (`pk_test_…`, `sk_test_…`) and
+  IP and radio tables are throwaway fixtures. See the
+  [production checklist](docs/backend.md#production-checklist).
+- **Not validated.**
+  - It has run only on synthetic evidence, simulated sensors, the iOS Simulator and the Android
+    emulator ([how it has been tested](#how-location-verification-is-tested-so-far)).
+  - The App Attest and Play Integrity checks are built from the vendors' documentation and tested
+    against self-made fixtures, not against the vendors' live services.
+  - Some protections described in the docs are planned and not yet available. They are marked
+    "coming soon".
+- **No guarantee of results.** No software running on a phone can prove where the phone is.
+  GeoVerify can fail to detect spoofing, and it can flag genuine users as suspicious. Its output is
+  a risk signal, not proof.
+- **Do not use it alone for decisions that affect people.** Examples are refusing a service,
+  payment or account, attendance and payroll, regulatory or legal compliance, and anything
+  safety-related. Any such use needs independent validation, calibration on real data, a human
+  review path, and a security assessment first.
+- **Unaudited security.** There has been no independent security review or penetration test. The
+  [threat model](docs/threat-model.md) lists known open risks.
+- **Privacy and legal compliance are the deployer's responsibility.** Location, device, network
+  and Wi-Fi/cell data can be personal data. Whoever deploys it must:
+  - get any consent that is required
+  - publish accurate privacy notices and app-store disclosures
+  - comply with the data-protection laws that apply to them and their users
+  - account for data sent to third parties
+  
+  [docs/privacy.md](docs/privacy.md) describes what is collected. It is not legal advice.
+- **Third-party services.** Apple App Attest and DeviceCheck, Google Play Integrity and the Google
+  Geolocation API have their own terms, quotas and costs. GeoVerify is not affiliated with or
+  endorsed by Apple or Google.
+- **No warranty.** The software is provided "as is", without warranty of any kind, express or
+  implied, including merchantability, fitness for a particular purpose and non-infringement. The
+  authors are not liable for any claim, damage or loss arising from its use.
+
+Licensing terms are in [`LICENSE.md`](LICENSE.md) and [Licensing](#licensing). The licence's own
+"No Liability" clause applies as well.

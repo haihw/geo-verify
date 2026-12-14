@@ -295,7 +295,10 @@ The whole call is also bounded by `VerificationOptions.timeoutMillis` (default 1
   tools; the backend correlates fixes, movement, network and history instead of trusting one flag.
 - **Root, emulator and hooking checks are supplementary.** They only raise risk; their absence proves nothing,
   and tools such as Magisk DenyList/Shamiko or renamed Frida gadgets hide them. The SDK never turns them into a
-  verdict on the device.
+  verdict on the device. **Stronger protection is coming soon, not yet available:** Key Attestation of the
+  bootloader and verified-boot state, checked by the backend, plus native-code checks that hooks cannot hide
+  ([protocol §6.2](../docs/protocol.md#stronger-device-integrity-protection-coming-soon-not-yet-available)).
+  Until then, require Play Integrity's `strong` verdict for high-value flows.
 - **Unavailable is not negative.** Missing evidence (no permission, no sensors, no Play services) is reported as
   unavailable with a reason, never as fraud.
 - **Client key, not secrets.** The client key (`pk_…`) is a public identifier. The SDK refuses secret keys
@@ -316,3 +319,10 @@ the Android SDK stays byte-compatible with the iOS SDK and the backend. Internal
 `com.geoverify.sdk.internal`: `core`, `configuration`, `location`, `integrity`, `attestation`, `network`,
 `sensor`, `antispoofing`, `evidence`, `transport`. Everything outside `com.geoverify.sdk` (top level) is internal
 and may change in any release.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use, and a commercial
+licence is needed to ship the SDK in a commercial app. If you distribute an app that contains the
+SDK, include the licence terms (or their URL) and the `Required Notice:` line from `LICENSE.md`. See
+[Licensing](../README.md#licensing).

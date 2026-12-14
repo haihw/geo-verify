@@ -295,7 +295,10 @@ operators can tighten it without an app release.
   Apple device signed this exact evidence for this exact challenge. It says nothing about whether
   the coordinates are true.
 - **Jailbreak, hooking and debugger checks are supplementary.** A capable attacker can hide every
-  one of them; an empty indicator list is not proof of integrity.
+  one of them; an empty indicator list is not proof of integrity. **Harder-to-hide jailbreak checks
+  are coming soon, not yet available**
+  ([protocol §6.2](../docs/protocol.md#stronger-device-integrity-protection-coming-soon-not-yet-available)).
+  App Attest cannot see a jailbreak, so on iOS these client-side checks stay the only jailbreak signal.
 - **Missing evidence is not fraud.** `unableToVerify` means "could not tell", never "cheating".
 - The SDK never fabricates attestation results: either a real assertion is sent, or the
   submission says explicitly that none is available and why.
@@ -321,3 +324,10 @@ Android SDK and the backend byte-compatible.
 Module layout (`Sources/GeoVerify/`): `Public` (API), `Core` (orchestration, runtime),
 `Configuration` (validation, remote policy), `Location`, `Integrity`, `Attestation`,
 `Network`, `Sensor`, `AntiSpoofing`, `Evidence`, `Transport`.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use, and a commercial
+licence is needed to ship the SDK in a commercial app. If you distribute an app that contains the
+SDK, include the licence terms (or their URL) and the `Required Notice:` line from `LICENSE.md`. See
+[Licensing](../README.md#licensing).
