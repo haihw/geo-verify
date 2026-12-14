@@ -129,8 +129,10 @@ stores, plug in IP intelligence, and calibrate the rule weights on labelled data
 
 ## Licensing
 
-GeoVerify is **source-available, not open source**. It is licensed under the
-[PolyForm Noncommercial License 1.0.0](LICENSE.md).
+**The code is open to everyone for non-commercial use.** You can read, use, change and share it
+for free under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use needs a
+licence from the copyright holder. Because of that restriction it is *source-available* rather than
+open source as the Open Source Initiative defines it.
 
 - **Free, for noncommercial purposes:**
   - personal research, experiments, testing, study and hobby projects, as long as no commercial
