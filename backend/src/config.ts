@@ -97,6 +97,8 @@ export interface Config {
     appAttestRegistrationsPerDayPerIp: number;
     /** `POST /v1/outcomes` requests per tenant per minute (each carries up to 100 outcomes). */
     outcomesPerMinutePerTenant: number;
+    /** `POST /v1/verification-contexts` requests per tenant per minute (one per verification). */
+    verificationContextsPerMinutePerTenant: number;
   };
   ipIntel: { provider: 'none' } | { provider: 'static'; ranges: StaticRange[] };
   /**
@@ -135,7 +137,7 @@ export const DEFAULTS: Omit<Config, 'tenants'> = {
   retention: { historyMs: 24 * 3600_000, verificationRecordsMs: 24 * 3600_000, attestedSubjectsMs: 90 * 24 * 3600_000 },
   rateLimits: {
     challengesPerMinutePerIp: 30, challengesPerMinutePerClientKey: 0, challengesPerMinutePerInstall: 10,
-    verificationsPerMinutePerIp: 30, appAttestRegistrationsPerDayPerIp: 50, outcomesPerMinutePerTenant: 120,
+    verificationsPerMinutePerIp: 30, appAttestRegistrationsPerDayPerIp: 50, outcomesPerMinutePerTenant: 120, verificationContextsPerMinutePerTenant: 1200,
   },
   ipIntel: { provider: 'none' },
   radioLocator: { provider: 'none' },

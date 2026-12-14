@@ -39,16 +39,27 @@ export interface VerificationStore {
   byChallenge(challengeId: string): Promise<VerificationRecord | null>;
 }
 
+/** About 1.3 KB each: roughly 260 MB at the cap. */
+export const DEFAULT_MAX_RECORDS = 200_000;
+
 export class InMemoryVerificationStore implements VerificationStore {
   readonly #byId = new Map<string, VerificationRecord>();
   readonly #byChallenge = new Map<string, string>();
   readonly #retentionMs: number;
+  readonly #maxRecords: number;
 
-  constructor(options: { retentionMs: number }) {
+  /** `maxRecords` bounds memory whatever the request rate: past it, the oldest records go first. */
+  constructor(options: { retentionMs: number; maxRecords?: number }) {
     this.#retentionMs = options.retentionMs;
+    this.#maxRecords = options.maxRecords ?? DEFAULT_MAX_RECORDS;
   }
 
   async put(record: VerificationRecord) {
+    while (this.#byId.size >= this.#maxRecords) {
+      const [oldestId, oldest] = this.#byId.entries().next().value as [string, VerificationRecord];
+      this.#byId.delete(oldestId);
+      if (this.#byChallenge.get(oldest.challengeId) === oldestId) this.#byChallenge.delete(oldest.challengeId);
+    }
     this.#byId.set(record.id, record);
     if (record.fingerprint !== null) this.#byChallenge.set(record.challengeId, record.id);
   }

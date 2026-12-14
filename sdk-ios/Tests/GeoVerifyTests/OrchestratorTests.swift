@@ -262,6 +262,20 @@ struct OrchestratorTests {
         #expect(await other.verify().localReason == .internalError)
     }
 
+    @Test("Registered-context errors from /v1/challenges → CONFIGURATION_INVALID, not retried")
+    func registeredContextErrors() async {
+        for (status, code) in [(400, "subject_mismatch"), (409, "context_already_used")] {
+            let harness = Harness()
+            harness.server.script("challenges", [.status(status, #"{"error":{"code":"\#(code)","message":""}}"#)])
+            let result = await harness.verify()
+            #expect(result.localReason == .configurationInvalid, "\(code)")
+            #expect(harness.server.requests.count == 1)
+        }
+        let wrongStatus = Harness()
+        wrongStatus.server.script("challenges", [.status(409, #"{"error":{"code":"subject_mismatch"}}"#)])
+        #expect(await wrongStatus.verify().localReason == .internalError)
+    }
+
     // MARK: Transport
 
     @Test("Network unavailable: 1 + 2 retries with 500 ms / 1000 ms backoff → NETWORK_UNAVAILABLE")

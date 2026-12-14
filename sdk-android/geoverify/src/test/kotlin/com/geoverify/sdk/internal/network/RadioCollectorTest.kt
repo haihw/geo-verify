@@ -84,6 +84,27 @@ class RadioCollectorTest {
     }
 
     @Test
+    fun staleCachedObservationsAreDroppedBeforeThePolicyLimits() {
+        clock.elapsedNanos = 1_000_000_000_000L // 1 000 s since boot
+        val tenMinutesAgo = clock.elapsedNanos - 600_000_000_000L
+        val twoSecondsAgo = clock.elapsedNanos - 2_000_000_000L
+        probe.wifi = {
+            WifiSnapshot(
+                (10..15).map { RawWifiAp("00:11:22:33:44:$it", null, -it, 2412, tenMinutesAgo / 1_000) } +
+                    RawWifiAp("00:11:22:33:44:55", null, -80, 2412, twoSecondsAgo / 1_000),
+                null,
+            )
+        }
+        probe.fresh = {
+            (1..5).map { lte(it).copy(timestampNanos = tenMinutesAgo) } +
+                lte(6).copy(timestampNanos = twoSecondsAgo) + lte(7, registered = true).copy(timestampNanos = tenMinutesAgo)
+        }
+        val result = collected(runBlocking { collector().collect(RadioPolicy(true, maxWifi = 2, maxCells = 2)) })
+        assertEquals("old scan entries dropped before max_wifi", listOf("00:11:22:33:44:55"), result.wifi.map { it.bssid })
+        assertEquals("old serving cell kept, old neighbours dropped before max_cells", listOf(7, 6), result.cells.map { it.pci })
+    }
+
+    @Test
     fun aFailedOrUnsupportedFreshRequestFallsBackToTheCache() {
         probe.fresh = { null }
         probe.cached = { listOf(lte(7)) }

@@ -3,7 +3,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { DeviceCheckFlags, monthsSince, yearMonth, type DeviceFlag } from '../src/attestation/apple/device-check.ts';
 import { InMemoryAppAttestKeyStore, type AppAttestKey } from '../src/attestation/apple/key-store.ts';
-import { AppAttestRiskMetric, initialRefreshAfterMs, RISK_METRIC_MAX_AGE_MS } from '../src/attestation/apple/risk-metric.ts';
+import { AppAttestRiskMetric, initialRefreshAfterMs, MAX_INITIAL_REFRESH_DELAY_MS, RISK_METRIC_GRACE_MS, RISK_METRIC_MAX_AGE_MS } from '../src/attestation/apple/risk-metric.ts';
 import {
   AppleJwtSigner, HttpAppleServerApi, type AppleServerApi, type AppleServerCredential, type ReceiptRefresh, type TwoBitsQuery,
 } from '../src/attestation/apple/server-api.ts';
@@ -197,6 +197,27 @@ describe('App Attest risk metric', () => {
     assert.equal(initialRefreshAfterMs(attest, T0), T0 + 3600_000);
     assert.equal(initialRefreshAfterMs(Buffer.from('junk'), T0), T0);
     assert.equal(initialRefreshAfterMs(null, T0), T0);
+    const farFuture = rx.build({ appId: `${TEAM}.${app.appId}`, attestedKey: device.publicKey, type: 'ATTEST', creationTime: new Date(T0), notBefore: new Date('9999-01-01T00:00:00Z') });
+    assert.equal(initialRefreshAfterMs(farFuture, T0), T0 + MAX_INITIAL_REFRESH_DELAY_MS, 'an unverified date cannot postpone refreshes for ever');
+  });
+
+  test('a key Apple never accepted a receipt for is reported after the grace period', async () => {
+    const rejected = await setup(() => ({ kind: 'receipt', receipt: Buffer.from('garbage') }));
+    const fresh = (await rejected.keys.get('k1'))!;
+    assert.equal(rejected.service.unavailable(fresh, app), false, 'not yet: just registered');
+    assert.equal(await rejected.service.refresh(fresh, app), 'rejected');
+    rejected.clock.advance(RISK_METRIC_GRACE_MS);
+    assert.equal(rejected.service.unavailable((await rejected.keys.get('k1'))!, app), true);
+
+    const accepted = await setup((c) => ({ kind: 'receipt', receipt: receiptFor(c, { riskMetric: 1 }) }));
+    assert.equal(await accepted.service.refresh((await accepted.keys.get('k1'))!, app), 'updated');
+    accepted.clock.advance(RISK_METRIC_GRACE_MS);
+    assert.equal(accepted.service.unavailable((await accepted.keys.get('k1'))!, app), false);
+
+    const notModified = await setup(() => ({ kind: 'not_modified' }));
+    await notModified.service.refresh((await notModified.keys.get('k1'))!, app);
+    notModified.clock.advance(RISK_METRIC_GRACE_MS);
+    assert.equal(notModified.service.unavailable((await notModified.keys.get('k1'))!, app), false, '304 means Apple accepted it');
   });
 });
 
@@ -206,7 +227,7 @@ describe('DeviceCheck flags', () => {
     const metrics = new Metrics();
     return { s, metrics, service: new DeviceCheckFlags({ api: s.api, credentials: () => credential, clock, logger: silentLogger, metrics }) };
   };
-  const valid = { status: 'valid', provider: 'apple_app_attest' } as const;
+  const valid = { status: 'valid', provider: 'apple_app_attest', keyId: 'key-A' } as const;
   const simulated: Signal[] = [{ rule: 'location.simulated', dimension: 'location', action: 'reject', weight: 100, reason: 'LOCATION_SIMULATED' }];
 
   test('months and the configured bit decide whether a device is flagged', async () => {
@@ -234,9 +255,19 @@ describe('DeviceCheck flags', () => {
     assert.equal(service.shouldFlag(app, { ...base, current: { status: 'flagged', lastUpdate: '2026-11' } }), false, 'already set this month');
     assert.equal(service.shouldFlag(app, { ...base, current: { status: 'flagged', lastUpdate: '2026-08' } }), true, 'refreshes an older flag');
     assert.equal(service.shouldFlag(app, { ...base, current: { status: 'unavailable', reason: 'invalid_token' } }), false);
+    assert.equal(service.shouldFlag(app, { ...base, attestation: { status: 'valid', provider: 'apple_app_attest' } }), false, 'no key ID: no flag');
     const noFlag: TenantApp = { ...app, apple: { teamId: TEAM, environment: 'production', deviceCheckKey: app.apple!.deviceCheckKey! } };
     assert.equal(service.enabledFor(noFlag), false, 'opt-in');
     assert.equal(service.shouldFlag(noFlag, base), false);
+  });
+
+  test('each App Attest key sets at most one flag (T18)', () => {
+    const { service } = flags(() => ({ kind: 'not_set' }));
+    const base = { decision: 'REJECTED' as const, signals: simulated, attestation: valid, current: { status: 'clear' } as DeviceFlag };
+    assert.equal(service.shouldFlag(app, base), true);
+    service.flag(app, 'dmljdGltLTE=', { tenant: 't', verificationId: 'ver_1', keyId: 'key-A' });
+    assert.equal(service.shouldFlag(app, base), false, 'the same key cannot flag a second device');
+    assert.equal(service.shouldFlag(app, { ...base, attestation: { ...valid, keyId: 'key-B' } }), true, 'another key can');
   });
 
   test('flag writes only the configured bit, in the background', async () => {

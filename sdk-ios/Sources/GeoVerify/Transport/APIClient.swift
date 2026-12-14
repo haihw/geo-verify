@@ -38,13 +38,15 @@ struct APIClient: Sendable {
 
     /// `POST /v1/challenges`, with up to 2 retries on connection error, timeout or 5xx.
     ///
-    /// `400 context_required` (the tenant requires `VerificationOptions.context` and none was sent) is an
-    /// integration error → CONFIGURATION_INVALID.
+    /// `400 context_required` (the tenant requires `VerificationOptions.context` and none was sent),
+    /// `400 subject_mismatch` (the context was registered with another subject) and
+    /// `409 context_already_used` (another install claimed the registered context) are integration
+    /// errors → CONFIGURATION_INVALID.
     func requestChallenge(_ body: ChallengeRequestBody) async throws -> Challenge {
         let data = try encode(body)
         let response = try await post("challenges", body: data, retryDelays: retryDelays)
         guard (200...299).contains(response.statusCode) else {
-            if response.statusCode == 400, errorCode(of: response) == "context_required" {
+            if Self.isBindingError(status: response.statusCode, code: errorCode(of: response)) {
                 throw FlowFailure(.configurationInvalid)
             }
             throw failure(forStatus: response.statusCode)
@@ -57,6 +59,13 @@ struct APIClient: Sendable {
             throw FlowFailure(.internalError)
         }
         return Challenge(id: decoded.challengeId, nonce: nonce, policy: VerificationPolicy(wire: decoded.policy))
+    }
+
+    static func isBindingError(status: Int, code: String?) -> Bool {
+        switch (status, code) {
+        case (400, "context_required"), (400, "subject_mismatch"), (409, "context_already_used"): return true
+        default: return false
+        }
     }
 
     /// `POST /v1/verifications`. Retries resend the **identical** body (the backend is idempotent per

@@ -1,6 +1,6 @@
 import type { Rule } from '../context.ts';
 import {
-  attestationDowngrade, attestationInvalid, attestationRequired, attestationRiskMetric, attestationUnattested, deviceVerdict,
+  attestationDowngrade, attestationInvalid, attestationRequired, attestationRiskMetric, attestationRiskMetricUnavailable, attestationUnattested, deviceVerdict,
   playAppAccessRisk, playDeviceActivity, playLicensing, playProtect,
 } from './attestation.ts';
 import { clockSkew, fixAgeMismatch } from './clock.ts';
@@ -19,7 +19,7 @@ import { radioLocationMismatch } from './radio.ts';
  * so reason lists are deterministic.
  */
 export const DEFAULT_RULES: readonly Rule[] = [
-  attestationInvalid, attestationRequired, attestationUnattested, attestationDowngrade, deviceVerdict, attestationRiskMetric,
+  attestationInvalid, attestationRequired, attestationUnattested, attestationDowngrade, deviceVerdict, attestationRiskMetric, attestationRiskMetricUnavailable,
   playDeviceActivity, playProtect, playAppAccessRisk, playLicensing,
   locationUnavailable, locationSimulated, locationStale, locationAccuracy, locationTeleport,
   locationTimeRegression, locationFutureFix, locationDuplicateFixes, locationImplausibleValues,

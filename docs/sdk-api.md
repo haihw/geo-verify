@@ -87,8 +87,13 @@ The SDK never throws for an expected failure: every outcome is a `VerificationRe
 - `context`: a fresh one-time value for this session and action. The token echoes it as `ctx`;
   your backend accepts the token only if `ctx` equals the value it issued, then marks it used.
 - `subject`: a stable, opaque account handle such as `base64url(HMAC-SHA256(key, user_id))`,
-  never a raw user ID, email or phone number. Echoed as `subj`; the backend also keeps
-  history and attestation state per subject, so rotating the install ID does not reset them.
+  never a raw user ID, email or phone number. Echoed as `subj`.
+- Register both from your backend with your secret key before handing the context to the app:
+  `POST /v1/verification-contexts` with `{ "context": …, "subject": … }` (protocol.md §4.1). The
+  backend then takes the subject from that registration and keeps history and attestation state
+  per account, so rotating the install ID does not reset them. A subject the app passes without a
+  registered context is only echoed: it gets no account-level history, because anyone could name
+  someone else's handle (docs/threat-model.md T5).
 
 ```swift
 let binding = try await myBackend.startLocationCheck()
@@ -105,7 +110,9 @@ val result = GeoVerify.verifyLocation(
 Each value must match `[A-Za-z0-9._~:-]{1,128}`; otherwise the result is
 `UnableToVerify(CONFIGURATION_INVALID)` and no request is made. A tenant configured with
 `requireContext` refuses verifications without a context, which the SDK also reports as
-`CONFIGURATION_INVALID`. Neither value changes the decision shown on the device, which stays
+`CONFIGURATION_INVALID`, and so do `subject_mismatch` (the app passed a different subject from the
+registered one) and `context_already_used` (another install claimed the context). Neither value
+changes the decision shown on the device, which stays
 display-only: your backend checks the token.
 
 ## Results

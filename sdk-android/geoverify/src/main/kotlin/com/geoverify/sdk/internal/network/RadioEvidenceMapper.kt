@@ -29,6 +29,16 @@ internal object RadioEvidenceMapper {
     /** Schema bound for `age_ms` (24 h). */
     const val MAX_AGE_MS: Long = 86_400_000
 
+    /**
+     * Oldest observation sent (2 min), applied on the device. `getScanResults()` returns the system's cache, which
+     * can hold access points (and neighbour cells) last seen hours ago, for example at the user's home: sending them
+     * would reveal where the user was earlier. The backend ignores observations older than its freshness window
+     * (60 s strict, 120 s standard), so anything older than the widest window is dropped before it leaves the
+     * device. The connected access point and registered (serving) cells are kept whatever their age: they
+     * describe where the device is now. Observations of unknown age are kept (sent with `age_ms: null`).
+     */
+    const val MAX_OBSERVATION_AGE_MS: Long = 120_000
+
     // Schema ranges.
     private val RSSI_DBM = -127..0
     private val FREQUENCY_MHZ = 2_000..8_000
@@ -72,7 +82,8 @@ internal object RadioEvidenceMapper {
         ssid != null && ssid.removeSurrounding("\"").endsWith(NOMAP_SUFFIX, ignoreCase = true)
 
     /**
-     * The access points to report: valid BSSIDs only, opted-out networks left out, the connected one marked (and
+     * The access points to report: valid BSSIDs only, opted-out networks left out, cached scan entries older than
+     * [MAX_OBSERVATION_AGE_MS] at [readAtElapsedNanos] left out unless connected, the connected one marked (and
      * added from the connection info, observed at [readAtElapsedNanos], when the scan cache does not list it);
      * connected first, then strongest first (unknown strength last); one entry per BSSID; at most [max].
      */
@@ -90,12 +101,15 @@ internal object RadioEvidenceMapper {
                 optedOut += bssid
                 continue
             }
+            val connected = bssid == connectedBssid
+            val observedAt = scanTimestampNanos(ap.timestampMicros)
+            if (!connected && isStale(observedAt, readAtElapsedNanos)) continue
             observations += WifiObservation(
                 bssid = bssid,
                 rssiDbm = ap.rssiDbm.takeIf { it in RSSI_DBM },
                 frequencyMhz = ap.frequencyMhz.takeIf { it in FREQUENCY_MHZ },
-                connected = bssid == connectedBssid,
-                observedAtElapsedNanos = scanTimestampNanos(ap.timestampMicros),
+                connected = connected,
+                observedAtElapsedNanos = observedAt,
             )
         }
         if (connection != null && connectedBssid != null && observations.none { it.bssid == connectedBssid }) {
@@ -114,14 +128,27 @@ internal object RadioEvidenceMapper {
             .take(max.coerceIn(0, RadioPolicy.MAX_WIFI_LIMIT))
     }
 
+    /**
+     * Whether an observation made at [observedAtElapsedNanos] is older than [MAX_OBSERVATION_AGE_MS] at
+     * [nowElapsedNanos]. An unknown time (null) or one in the future is not stale: such entries are kept, as before.
+     */
+    private fun isStale(observedAtElapsedNanos: Long?, nowElapsedNanos: Long): Boolean {
+        val observed = observedAtElapsedNanos ?: return false
+        if (observed > nowElapsedNanos) return false
+        return nowElapsedNanos - observed > MAX_OBSERVATION_AGE_MS * 1_000_000
+    }
+
     /** `ScanResult.timestamp` (µs since boot) in ns, or null when unset. */
     private fun scanTimestampNanos(micros: Long?): Long? =
         micros?.takeIf { it > 0 && it <= Long.MAX_VALUE / 1_000 }?.let { it * 1_000 }
 
     // ---- Cells ----
 
-    /** Validated cells, registered first, then strongest first (unknown strength last); at most [max]. */
-    fun cells(raw: List<RawCell>, max: Int): List<CellObservation> = raw
+    /**
+     * Validated cells, neighbour (not registered) cells older than [MAX_OBSERVATION_AGE_MS] at [readAtElapsedNanos]
+     * left out, registered first, then strongest first (unknown strength last); at most [max].
+     */
+    fun cells(raw: List<RawCell>, readAtElapsedNanos: Long, max: Int): List<CellObservation> = raw
         .map { cell ->
             CellObservation(
                 type = cell.type,
@@ -136,6 +163,7 @@ internal object RadioEvidenceMapper {
                 observedAtElapsedNanos = cellTimestampNanos(cell.timestampMillis, cell.timestampNanos),
             )
         }
+        .filter { it.registered || !isStale(it.observedAtElapsedNanos, readAtElapsedNanos) }
         .sortedWith(CELL_ORDER)
         .take(max.coerceIn(0, RadioPolicy.MAX_CELLS_LIMIT))
 

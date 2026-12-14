@@ -14,8 +14,13 @@ export interface ChallengeRecord {
   level: Level;
   /** Customer one-time session value, echoed as the `ctx` claim (docs/threat-model.md T3). */
   context: string | null;
-  /** Customer's opaque account handle, echoed as `subj` and used for account-level history. */
+  /** Customer's opaque account handle, echoed as `subj`. */
   subject: string | null;
+  /**
+   * The subject came from a context the customer backend registered with its secret key, not from
+   * the app. Only then is account-level history and attestation state read and written.
+   */
+  subjectBound?: boolean;
   issuedAtMs: number;
   expiresAtMs: number;
 }

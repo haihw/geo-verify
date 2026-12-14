@@ -61,6 +61,11 @@ public enum VerificationResult: Sendable {
 /// - Important: Never unlock value on the device's word alone, and never put
 ///   your secret key (`sk_…`) in the app to verify the token on the device.
 ///
+/// The decision token is a bearer credential (valid for 10 minutes), so it is
+/// **redacted** from `description`, `debugDescription` and the reflection mirror:
+/// `print(result)`, string interpolation, `dump(_:)` and crash reporters show
+/// `decisionToken: <redacted>`. Read ``decisionToken`` explicitly to send it.
+///
 /// ```swift
 /// if let receipt = result.receipt {
 ///     try await api.post("/checkin", body: ["decision_token": receipt.decisionToken])
@@ -70,6 +75,10 @@ public struct VerificationReceipt: Sendable, Hashable {
     /// The backend's verification identifier (`ver_…`).
     public let verificationId: String
     /// The signed decision token (compact JWS, EdDSA). Opaque to the app.
+    ///
+    /// A bearer credential: send it to your backend and nowhere else. It is
+    /// redacted from the receipt's descriptions and mirror, so printing or
+    /// dumping a receipt or a ``VerificationResult`` never shows it.
     public let decisionToken: String
 
     /// Creates a receipt.
@@ -80,6 +89,21 @@ public struct VerificationReceipt: Sendable, Hashable {
     public init(verificationId: String, decisionToken: String) {
         self.verificationId = verificationId
         self.decisionToken = decisionToken
+    }
+}
+
+extension VerificationReceipt: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// `VerificationReceipt(verificationId: ver_…, decisionToken: <redacted>)`: never contains the token.
+    public var description: String {
+        "VerificationReceipt(verificationId: \(verificationId), decisionToken: <redacted>)"
+    }
+
+    /// Same as ``description``. Nested printing (for example `print(result)`) uses this, so it is redacted too.
+    public var debugDescription: String { description }
+
+    /// Keeps `dump` and other reflection-based output (crash reporters, debuggers) from showing the token.
+    public var customMirror: Mirror {
+        Mirror(self, children: ["verificationId": verificationId, "decisionToken": "<redacted>"], displayStyle: .struct)
     }
 }
 

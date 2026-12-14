@@ -393,3 +393,58 @@ struct ResultMapperTests {
         #expect(suspicious.reasons.first?.code == "DEVICE_REPUTATION_RISK")
     }
 }
+
+@Suite("Receipt redaction: the decision token never appears in descriptions, dumps or mirrors")
+struct ReceiptRedactionTests {
+    private static let token = "eyJhbGciOiJFZERTQSJ9.eyJqdGkiOiJ2ZXJfcmVkYWN0In0.c2lnbmF0dXJlLXNlY3JldA"
+    private let receipt = VerificationReceipt(verificationId: "ver_redact1", decisionToken: Self.token)
+
+    /// Every textual form an app, a logger or a crash reporter is likely to produce.
+    private func renderings(_ value: Any) -> [String] {
+        var dumped = ""
+        dump(value, to: &dumped)
+        return [String(describing: value), String(reflecting: value), "\(value)", dumped]
+    }
+
+    /// The mirror's children, recursively (what reflection-based tools walk).
+    private func mirrorStrings(_ value: Any) -> [String] {
+        Mirror(reflecting: value).children.flatMap { child -> [String] in
+            [String(describing: child.value)] + mirrorStrings(child.value)
+        }
+    }
+
+    private var sampleResults: [VerificationResult] {
+        let date = Date(epochMilliseconds: 1_795_700_002_100)
+        return [
+            .verified(VerifiedLocation(latitude: 21.03, longitude: 105.85, horizontalAccuracy: 8, timestamp: date, receipt: receipt)),
+            .suspicious(SuspiciousVerification(reasons: [.anonymizingNetwork], location: nil, receipt: receipt)),
+            .rejected(RejectedVerification(reason: .locationSimulated, reasons: [.locationSimulated], receipt: receipt)),
+            .unableToVerify(UnableToVerify(reason: .locationUnavailable, reasons: [.locationUnavailable], receipt: receipt)),
+        ]
+    }
+
+    @Test("Receipt: description, debugDescription, dump and Mirror show <redacted>, not the token")
+    func receiptIsRedacted() {
+        for text in renderings(receipt) {
+            #expect(!text.contains(Self.token), "token in: \(text)")
+            #expect(text.contains("<redacted>"))
+            #expect(text.contains("ver_redact1"), "the verification id stays visible")
+        }
+        let children = Dictionary(uniqueKeysWithValues: Mirror(reflecting: receipt).children.map { ($0.label ?? "", "\($0.value)") })
+        #expect(children == ["verificationId": "ver_redact1", "decisionToken": "<redacted>"])
+        #expect(!mirrorStrings(receipt).contains { $0.contains(Self.token) })
+        #expect(receipt.decisionToken == Self.token, "the property itself is unchanged")
+    }
+
+    @Test("A result holding a receipt: printing, dumping and reflecting it never shows the token")
+    func resultsAreRedacted() {
+        for result in sampleResults {
+            #expect(result.receipt?.decisionToken == Self.token)
+            for text in renderings(result) {
+                #expect(!text.contains(Self.token), "token in: \(text)")
+                #expect(text.contains("<redacted>"))
+            }
+            #expect(!mirrorStrings(result).contains { $0.contains(Self.token) })
+        }
+    }
+}

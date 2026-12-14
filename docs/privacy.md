@@ -16,7 +16,7 @@ GeoVerify collects the minimum needed to judge one location claim (AGENT.md §13
 | Attestation (App Attest assertion / Play Integrity token) | App and device integrity | Contains no location |
 | DeviceCheck device token (iOS, only when the tenant opts into DeviceCheck flags) | Device reputation across reinstalls | Opaque, Apple-encrypted, short-lived; the backend cannot read an identifier from it. Forwarded to Apple during the request, never stored or logged |
 | `context` (optional, from the customer's backend) | Binds the decision token to the customer's session (`ctx` claim) | Opaque one-time value; GeoVerify does not interpret it |
-| `subject` (optional, from the customer's backend) | Binds the token to the account (`subj` claim); account-level history and attestation state | Must be an opaque handle such as an HMAC of the user ID, never a raw user ID, email or phone number. The SDKs and the backend accept only 1–128 URL-safe characters, which rules out most raw identifiers such as email addresses |
+| `subject` (optional, from the customer's backend) | Binds the token to the account (`subj` claim); account-level history and attestation state, only when the customer backend registered it with the context (`POST /v1/verification-contexts`) | Must be an opaque handle such as an HMAC of the user ID, never a raw user ID, email or phone number. The SDKs and the backend accept only 1–128 URL-safe characters, which rules out most raw identifiers such as email addresses |
 
 The backend also sees the connection's **IP address**: used for IP intelligence during
 the request, never logged or stored in metrics. It is held in memory as a rate-limit key

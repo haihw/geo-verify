@@ -16,9 +16,9 @@ the binding itself changes, which is a protocol version change).
 
 | Suite | Command | Tests |
 |---|---|---|
-| Backend | `cd backend && npm test` | 212 (protocol, schema, rules, decision vectors, radio evidence, locators and rule, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config, event store and features, outcomes API, shadow models, dataset export) |
-| iOS SDK | `swift test --package-path sdk-ios` | 192 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
-| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 187 + 6 interop (JUnit, JVM, fakes for hardware) |
+| Backend | `cd backend && npm test` | 221 (protocol, schema, rules, decision vectors, radio evidence, locators and rule, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config, event store and features, outcomes API, shadow models, dataset export) |
+| iOS SDK | `swift test --package-path sdk-ios` | 195 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
+| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 197 + 6 interop (JUnit, JVM, fakes for hardware) |
 | SDK ↔ backend interop | `scripts/interop.sh android\|ios\|all` | 6 per platform |
 
 The interop tests are skipped unless a backend URL is set. `scripts/interop.sh` starts the

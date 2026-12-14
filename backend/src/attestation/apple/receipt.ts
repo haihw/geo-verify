@@ -164,13 +164,18 @@ function validAt(cert: X509Certificate, nowMs: number): boolean {
   return Date.parse(cert.validFrom) <= nowMs && nowMs <= Date.parse(cert.validTo);
 }
 
+/**
+ * The signer must be an end-entity certificate, and every certificate above it a CA certificate
+ * (basicConstraints CA:TRUE): otherwise any end-entity certificate under Apple Root CA - G3 whose
+ * key someone holds could pose as an issuer of the receipt-signing certificate.
+ */
 function chainsTo(signer: X509Certificate, pool: X509Certificate[], root: X509Certificate, nowMs: number): boolean {
+  if (signer.ca || signer.fingerprint256 === root.fingerprint256) return false;
   let current = signer;
   for (let i = 0; i < MAX_CHAIN; i++) {
     if (!validAt(current, nowMs)) return false;
-    if (current.fingerprint256 === root.fingerprint256) return true;
     if (current.checkIssued(root) && current.verify(root.publicKey)) return validAt(root, nowMs);
-    const issuer = pool.find((c) => c !== current && c.fingerprint256 !== current.fingerprint256 && current.checkIssued(c) && current.verify(c.publicKey));
+    const issuer = pool.find((c) => c.ca && c !== current && c.fingerprint256 !== current.fingerprint256 && current.checkIssued(c) && current.verify(c.publicKey));
     if (!issuer) return false;
     current = issuer;
   }

@@ -136,6 +136,10 @@ internal interface RadioCollector {
  * - Anything else that fails → `unavailable` / `error`.
  * - Not done within [timeoutMs] (2 s) → `unavailable` / `timeout`.
  *
+ * Cached Wi-Fi scan entries and neighbour cells older than [RadioEvidenceMapper.MAX_OBSERVATION_AGE_MS] when read
+ * are dropped on the device, before the policy limits are applied (the connected access point and registered cells
+ * are kept).
+ *
  * Blocking platform calls run on [ioDispatcher] and are awaited cancellably, so a hung binder call cannot hold the
  * verification beyond [timeoutMs] or delay cancellation; its late result is discarded. Nothing is registered with
  * the platform beyond one cell-info request, so there is nothing to release.
@@ -172,7 +176,10 @@ internal class DefaultRadioCollector(
                 val snapshot = offload { probe.wifi() }
                 RadioEvidenceMapper.wifi(snapshot, clock.elapsedRealtimeNanos(), policy.maxWifi)
             }
-            val cells = async { RadioEvidenceMapper.cells(readCells(), policy.maxCells) }
+            val cells = async {
+                val raw = readCells()
+                RadioEvidenceMapper.cells(raw, clock.elapsedRealtimeNanos(), policy.maxCells)
+            }
             RadioCapture.Collected(wifi.await(), cells.await())
         }
     }

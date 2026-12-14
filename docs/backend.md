@@ -32,6 +32,7 @@ npm start           # serves config/dev.json on http://127.0.0.1:8080
 | POST | `/v1/attestations/apple` | client key | Register an App Attest key |
 | POST | `/v1/verifications` | client key | Submit evidence, get a decision |
 | GET | `/v1/verifications/{id}` | `Authorization: Bearer sk_…` | Full record incl. risk score and rules (customer backend) |
+| POST | `/v1/verification-contexts` | `Authorization: Bearer sk_…` | Register a one-time `context` with the account `subject` before the app verifies; only such bound subjects get account-level history ([protocol.md §4.1](protocol.md#41-post-v1verification-contexts-customer-backend-secret-key)) |
 | POST | `/v1/outcomes` | `Authorization: Bearer sk_…` | Report fraud or legitimate outcomes for past verifications ([Data for learning](#data-for-learning)) |
 | GET | `/v1/keys` | none | JWKS for decision tokens |
 | GET | `/healthz` | none | Liveness |
@@ -62,6 +63,7 @@ Wire formats: [protocol.md](protocol.md).
 | `rateLimits.challengesPerMinutePerInstall` | Per tenant and install ID (default 10) |
 | `rateLimits.appAttestRegistrationsPerDayPerIp` | App Attest key registrations per IP or /64 per day (default 50). Caps key minting by device farms; raise it if many of your users share a carrier-grade NAT address |
 | `rateLimits.outcomesPerMinutePerTenant` | `POST /v1/outcomes` requests per tenant per minute (default 120, up to 100 outcomes each) |
+| `rateLimits.verificationContextsPerMinutePerTenant` | `POST /v1/verification-contexts` requests per tenant per minute (default 1200: one per verification) |
 | `rateLimits.challengesPerMinutePerClientKey` | Tenant-wide valve, shared by all of a tenant's users, so an attacker can exhaust it and lock everyone out. `0` (default) is off; if you set it, set it high and alert on the `tenant_challenge_valve_tripped` log |
 | `ipIntel` | `{ "provider": "none" }` or a static CIDR table. Plug a commercial provider in via `IpIntelProvider` |
 | `radioLocator` | Where visible Wi-Fi access points and cells are ([protocol §6.4](protocol.md#64-radio-environment-schema-12), rule `radio.location_mismatch`). `{ "provider": "none" }` (default) also stops the SDKs collecting them. `{ "provider": "static", "wifi": [{ "bssid", "latitude", "longitude", "accuracyM" }], "cells": [{ "mcc", "mnc", "areaCode", "cellId", "latitude", "longitude", "accuracyM" }] }`: your own sites (the access points in your stores, depots, offices); MCC/MNC are strings. `{ "provider": "google", "apiKeyPath": "secrets/geolocation.key", "timeoutMs": 1500 }`: the Google Geolocation API, which then receives BSSIDs and cell IDs ([privacy](privacy.md)); the key file is relative to the config. Plug another database in via `RadioLocator`. Metric `geoverify_radio_lookups_total{provider,result}`; outages count in `geoverify_dependency_failures_total{dependency="radio_locator"}` and skip the check |

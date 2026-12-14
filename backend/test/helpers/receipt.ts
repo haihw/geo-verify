@@ -31,6 +31,11 @@ export interface BuildOptions {
   omitIntermediate?: boolean;
   /** Sign with a key that has no certificate in the receipt. */
   signWith?: KeyObject;
+  /**
+   * Sign with a certificate issued by an end-entity (CA:FALSE) certificate under the root, as
+   * someone holding any ordinary certificate under Apple Root CA - G3 could.
+   */
+  viaEndEntity?: boolean;
 }
 
 const SHA256 = seq(oid('2.16.840.1.101.3.4.2.1'));
@@ -50,6 +55,10 @@ export function receiptFixture(opts: { now: Date }) {
   const otherRootDer = certificate({ subject: 'Unrelated Root', issuer: 'Unrelated Root', publicKey: other.publicKey, signer: other.privateKey, ca: true, notBefore, notAfter });
   const intermediateDer = certificate({ subject: 'Test Application Integration CA', issuer: 'Test Apple Root CA - G3', publicKey: intermediate.publicKey, signer: root.privateKey, ca: true, notBefore, notAfter });
   const leafDer = certificate({ subject: 'Test Receipt Signing', issuer: 'Test Application Integration CA', publicKey: leaf.publicKey, signer: intermediate.privateKey, ca: false, notBefore, notAfter });
+  const endEntity = p256();
+  const forger = p256();
+  const endEntityDer = certificate({ subject: 'Some Merchant Identity', issuer: 'Test Application Integration CA', publicKey: endEntity.publicKey, signer: intermediate.privateKey, ca: false, notBefore, notAfter });
+  const forgedLeafDer = certificate({ subject: 'Test Receipt Signing', issuer: 'Some Merchant Identity', publicKey: forger.publicKey, signer: endEntity.privateKey, ca: false, notBefore, notAfter });
 
   function value(text: string, wrap: boolean): Buffer {
     return wrap ? utf8(text) : Buffer.from(text, 'utf8');
@@ -80,7 +89,7 @@ export function receiptFixture(opts: { now: Date }) {
       const digest = createHash('sha256').update(content).digest();
       const attrs = [seq(oid('1.2.840.113549.1.9.3'), set(oid(DATA))), seq(oid('1.2.840.113549.1.9.4'), set(octets(digest)))];
       const signedAttrsSet = set(...attrs);
-      const signer = o.signWith ?? leaf.privateKey;
+      const signer = o.signWith ?? (o.viaEndEntity ? forger.privateKey : leaf.privateKey);
       const signature = sign('sha256', o.noSignedAttributes ? content : signedAttrsSet, signer);
       const signedContent = o.tamperContent ? Buffer.from(content) : content;
       if (o.tamperContent) signedContent[signedContent.length - 1]! ^= 0x01;
@@ -93,7 +102,7 @@ export function receiptFixture(opts: { now: Date }) {
         ECDSA_SHA256,
         octets(signature),
       );
-      const certs = o.omitIntermediate ? [leafDer] : [leafDer, intermediateDer];
+      const certs = o.viaEndEntity ? [forgedLeafDer, endEntityDer, intermediateDer] : o.omitIntermediate ? [leafDer] : [leafDer, intermediateDer];
       const eContent = o.ber
         ? tlv(0x24, Buffer.concat([octets(signedContent.subarray(0, 7)), octets(signedContent.subarray(7))]))
         : octets(signedContent);

@@ -126,6 +126,21 @@ export const attestationRiskMetric: Rule = {
   },
 };
 
+/**
+ * The risk metric is configured, but Apple has not accepted this key's receipt in the days since
+ * it was registered, so the key has no metric: its attestation receipt was dropped, forged or
+ * rejected. Without this rule such a key would never be scored by `attestation.risk_metric`.
+ */
+export const attestationRiskMetricUnavailable: Rule = {
+  id: 'attestation.risk_metric_unavailable',
+  dimension: 'attestation',
+  evaluate(ctx) {
+    const a = ctx.attestation;
+    if (a.status !== 'valid' || !a.riskMetricUnavailable || a.riskMetric !== undefined) return null;
+    return signal(this, 'score', 30, Reason.DEVICE_REPUTATION_RISK, { risk_metric: 'unavailable' });
+  },
+};
+
 /** Play Integrity device verdict. Present even when the app verdict was UNEVALUATED. */
 export const deviceVerdict: Rule = {
   id: 'attestation.device_verdict',

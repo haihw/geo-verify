@@ -118,7 +118,11 @@ export class JsonlEventStore implements EventStore {
     this.#logger = options.logger;
     this.#metrics = options.metrics;
     mkdirSync(this.#dir, { recursive: true }); // fail at startup, not on the first event
-    this.#ready = this.#loadIndex(options.nowMs);
+    // An unreadable day file must not crash the process with an unhandled rejection: log it and
+    // carry on with what was read (outcomes for the verifications it held answer 404).
+    this.#ready = this.#loadIndex(options.nowMs).catch((error: unknown) => {
+      this.#logger.error('event_index_load_failed', { message: error instanceof Error ? error.message : String(error) });
+    });
   }
 
   recordVerification(event: VerificationEvent): void {

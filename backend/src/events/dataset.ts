@@ -89,8 +89,11 @@ export function cellOf(row: DatasetRow, column: string): Cell {
 export function toCsv(rows: readonly DatasetRow[], columns = columnsOf(rows)): string {
   const quote = (v: Cell) => {
     if (v === null) return '';
-    const text = String(v);
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    // Some string features (device model, app and SDK versions) come straight from client evidence.
+    // A cell starting with = + - @ tab or CR runs as a formula in Excel, LibreOffice and Google
+    // Sheets (OWASP "CSV injection"): prefix it with ' so it stays text. Numbers are left alone.
+    const text = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
+    return /[",\n\r']/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   return [columns.join(','), ...rows.map((r) => columns.map((c) => quote(cellOf(r, c))).join(','))].join('\n') + '\n';
 }

@@ -5,6 +5,7 @@ import { buildConfig, loadConfig, type ConfigInput } from '../src/config.ts';
 import { addressKey, expandIpv6 } from '../src/ratelimit/keys.ts';
 import { TokenBucketLimiter } from '../src/ratelimit/token-bucket.ts';
 import { productionPreflight } from '../src/security/preflight.ts';
+import { InMemoryVerificationStore } from '../src/verification/store.ts';
 import { testTenants } from './helpers/server.ts';
 
 // docs/threat-model.md T4, T8, T11.
@@ -96,4 +97,17 @@ test('production preflight passes a production-shaped configuration, with warnin
   assert.ok(warnings.some((w) => /network rules/.test(w)));
   assert.equal(warnings.some((w) => /unattested "allow"/.test(w)), false);
   assert.ok(warnings.some((w) => /in memory/.test(w)));
+});
+
+test('the verification record store stays bounded whatever the request rate (T17)', async () => {
+  const store = new InMemoryVerificationStore({ retentionMs: 86_400_000, maxRecords: 3 });
+  const record = (i: number) => ({
+    id: `ver_${i}`, tenantId: 't', challengeId: `chl_${i}`, fingerprint: `f${i}`, platform: 'ios', appId: 'a', context: null, subject: null,
+    score: 0, signals: [], attestationProvider: 'none', response: { evaluated_at_ms: i },
+  }) as never;
+  for (let i = 1; i <= 5; i++) await store.put(record(i));
+  assert.equal(await store.get('ver_2'), null, 'oldest records go first');
+  assert.equal(await store.byChallenge('chl_1'), null);
+  assert.ok(await store.get('ver_5'));
+  assert.ok(await store.byChallenge('chl_3'));
 });

@@ -545,6 +545,16 @@ class VerificationOrchestratorTest {
     }
 
     @Test
+    fun registeredContextErrorsAreConfigurationInvalid() {
+        for ((status, code) in listOf(400 to "subject_mismatch", 409 to "context_already_used")) {
+            env.transport.always(challenges) { textResponse(status, """{"error":{"code":"$code","message":""}}""") }
+            assertEquals(code, ResultMapper.local(VerificationReason.CONFIGURATION_INVALID), verify())
+        }
+        env.transport.always(challenges) { textResponse(409, """{"error":{"code":"subject_mismatch","message":""}}""") }
+        assertEquals(ResultMapper.local(VerificationReason.INTERNAL_ERROR), verify())
+    }
+
+    @Test
     fun otherBadRequestsAreStillInternalError() {
         env.transport.always(challenges) { textResponse(400, """{"error":{"code":"invalid_request","message":""}}""") }
         assertEquals(ResultMapper.local(VerificationReason.INTERNAL_ERROR), verify())

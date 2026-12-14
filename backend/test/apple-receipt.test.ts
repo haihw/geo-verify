@@ -41,6 +41,7 @@ test('receipt: tampering, foreign signers and other roots are rejected', () => {
   assert.deepEqual(verify(rx.build(fields(), { signWith: p256().privateKey })), { ok: false, error: 'signature' });
   assert.deepEqual(verify(rx.build(fields()), rx.otherRootCa), { ok: false, error: 'chain' });
   assert.deepEqual(verify(rx.build(fields(), { omitIntermediate: true })), { ok: false, error: 'chain' });
+  assert.deepEqual(verify(rx.build(fields(), { viaEndEntity: true })), { ok: false, error: 'chain' }, 'an end-entity certificate cannot issue the signer');
   assert.deepEqual(verify(Buffer.from('test-receipt')), { ok: false, error: 'format' });
   assert.deepEqual(verifyReceipt({ receipt: rx.build(fields()), rootCa: rx.rootCa, nowMs: NOW.getTime() + 400 * 86_400_000 }), { ok: false, error: 'chain' }, 'expired certificates');
 });

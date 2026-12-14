@@ -7,6 +7,7 @@ import { b64url } from '../util/base64url.ts';
 import type { Clock } from '../util/clock.ts';
 import { randomId } from '../util/ids.ts';
 import { isObject } from '../util/json.ts';
+import type { VerificationContextStore } from './contexts.ts';
 import type { ChallengePurpose, ChallengeStore } from './store.ts';
 
 const INSTALL_ID = /^[0-9a-fA-F-]{36}$/;
@@ -40,13 +41,17 @@ export class ChallengeService {
   readonly #ttlMs: number;
   readonly #deviceCheckEnabled: (app: TenantApp) => boolean;
   readonly #radioLocatorConfigured: boolean;
+  readonly #contexts: VerificationContextStore | null;
 
   constructor(deps: {
     store: ChallengeStore; clock: Clock; ttlMs: number; deviceCheckEnabled?: (app: TenantApp) => boolean;
     /** A radio locator is configured; without one the radio environment is never asked for. */
     radioLocatorConfigured?: boolean;
+    /** Contexts registered by customer backends (`POST /v1/verification-contexts`). */
+    contexts?: VerificationContextStore | null;
   }) {
     this.#store = deps.store;
+    this.#contexts = deps.contexts ?? null;
     this.#clock = deps.clock;
     this.#ttlMs = deps.ttlMs;
     this.#deviceCheckEnabled = deps.deviceCheckEnabled ?? (() => false);
@@ -84,6 +89,19 @@ export class ChallengeService {
     const level = maxLevel(maxLevel(requested, tenant.minimumLevel), app.minimumLevel ?? 'standard');
     const policy = resolvePolicy(level, tenant.policyOverrides);
     const now = this.#clock.nowMs();
+
+    // A context the customer backend registered brings the account subject with it. Only such a
+    // bound subject gets account-level history and attestation state: a subject the app names on
+    // its own could be anyone's handle (docs/threat-model.md T5).
+    let boundSubject: string | null = null;
+    if (context !== null && this.#contexts) {
+      const claim = await this.#contexts.claim(tenant.id, context as string, installId.toLowerCase(), now);
+      if (claim.kind === 'claimed_by_other') throw new HttpError(409, 'context_already_used', 'this context was already used by another install');
+      if (claim.kind === 'claimed' && claim.entry.subject !== null) {
+        if (subject !== null && subject !== claim.entry.subject) throw new HttpError(400, 'subject_mismatch', 'subject differs from the one registered with this context');
+        boundSubject = claim.entry.subject;
+      }
+    }
     const record = {
       id: randomId('chl'),
       nonce: randomBytes(NONCE_BYTES),
@@ -94,7 +112,8 @@ export class ChallengeService {
       purpose: purpose as ChallengePurpose,
       level,
       context: context as string | null,
-      subject: subject as string | null,
+      subject: boundSubject ?? (subject as string | null),
+      subjectBound: boundSubject !== null,
       issuedAtMs: now,
       expiresAtMs: now + this.#ttlMs,
     };

@@ -32,6 +32,10 @@ export type AttestationOutcome =
     deviceTier?: DeviceTier;
     /** App Attest fraud risk metric from Apple (keys attested on the device in 30 days), when known. */
     riskMetric?: number;
+    /** App Attest only: the registered key that signed (canonical base64url key ID). */
+    keyId?: string;
+    /** App Attest only: the metric is configured but Apple never accepted this key's receipt. */
+    riskMetricUnavailable?: true;
     play?: PlaySignals;
   }
   | { status: 'invalid'; provider: Exclude<AttestationProvider, 'none'>; detail: string }

@@ -14,9 +14,15 @@ export interface AppAttestKey {
   riskMetric?: { value: number; receivedAtMs: number } | null;
   /** Do not ask Apple for a new receipt before this time. */
   receiptRefreshAfterMs?: number;
+  /**
+   * When Apple last accepted this key's receipt (a refresh that returned a new one or "not
+   * modified"). Unset until then: the attestation receipt itself is not covered by any signature
+   * the backend checks at registration.
+   */
+  receiptAcceptedAtMs?: number;
 }
 
-export type ReceiptState = Pick<AppAttestKey, 'receipt' | 'riskMetric' | 'receiptRefreshAfterMs'>;
+export type ReceiptState = Pick<AppAttestKey, 'receipt' | 'riskMetric' | 'receiptRefreshAfterMs' | 'receiptAcceptedAtMs'>;
 
 export interface AppAttestKeyStore {
   get(keyId: string): Promise<AppAttestKey | null>;

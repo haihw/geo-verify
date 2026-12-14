@@ -395,6 +395,13 @@ async function submitFor(s: Server, install: string, o: { key?: string; fields?:
   return s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: b64, attestation: o.attestation ?? NONE }, headers);
 }
 
+/** The customer backend registers a context with the account it belongs to (secret key). */
+async function bind(s: Server, context: string, subject: string): Promise<{ context: string; subject: string }> {
+  const res = await s.post('/v1/verification-contexts', { context, subject }, { authorization: `Bearer ${SECRET_KEY}` });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  return { context, subject };
+}
+
 const claimsOf = (s: Server, token: string) => verifyDecisionToken(token, s.services.signer.jwks(), Math.floor(s.clock.nowMs() / 1000))!;
 const signalsOf = async (s: Server, id: string): Promise<string[]> =>
   (await s.get(`/v1/verifications/${id}`, { authorization: `Bearer ${SECRET_KEY}` })).body.signals.map((sig: any) => sig.rule);
@@ -460,16 +467,52 @@ describe('threat-model fixes (docs/threat-model.md)', () => {
     assert.equal((await s.challenge({ purpose: 'app_attest_registration' }, gamma)).status, 201, 'registration needs none');
   });
 
-  test('T5: history follows the account across install IDs', async () => {
-    const subject = { subject: 'acct-travel' };
-    const first = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000001', { fields: subject });
+  test('T5: history follows a registered account across install IDs', async () => {
+    const first = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000001', { fields: await bind(s, 'ctx-travel-1', 'acct-travel') });
     assert.equal(first.body.decision, 'VERIFIED');
     s.clock.advance(5000);
-    const rotated = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000002', { fields: subject, at: [1.3521, 103.8198] });
+    const rotated = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000002', { fields: await bind(s, 'ctx-travel-2', 'acct-travel'), at: [1.3521, 103.8198] });
     assert.ok(rotated.body.reasons.includes('IMPOSSIBLE_TRAVEL'), JSON.stringify(rotated.body.reasons));
     s.clock.advance(5000);
     const stranger = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000003', { at: [1.3521, 103.8198] });
     assert.equal(stranger.body.reasons.includes('IMPOSSIBLE_TRAVEL'), false, 'no account: no shared history');
+  });
+
+  test('T5: a subject the app names on its own neither writes nor reads account history', async () => {
+    // An attacker who knows the victim's handle verifies far away under it...
+    const attacker = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000011', { fields: { subject: 'acct-victim' }, at: [1.3521, 103.8198] });
+    assert.equal(attacker.body.decision, 'VERIFIED');
+    assert.equal(claimsOf(s, attacker.body.decision_token).subj, 'acct-victim', 'still echoed for the customer to check');
+    s.clock.advance(5000);
+    // ...and the victim's next genuine verification is not affected.
+    const victim = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000012', { fields: await bind(s, 'ctx-victim-1', 'acct-victim') });
+    assert.deepEqual(victim.body.reasons, []);
+    assert.equal(victim.body.decision, 'VERIFIED');
+  });
+
+  test('POST /v1/verification-contexts: secret key, fresh contexts, first install wins', async () => {
+    const noAuth = await s.post('/v1/verification-contexts', { context: 'ctx-auth', subject: 'acct-1' });
+    assert.equal(noAuth.status, 401);
+    await bind(s, 'ctx-once', 'acct-1');
+    const again = await s.post('/v1/verification-contexts', { context: 'ctx-once', subject: 'acct-1' }, { authorization: `Bearer ${SECRET_KEY}` });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'context_already_registered');
+    const bad = await s.post('/v1/verification-contexts', { context: 'has space', subject: 'acct-1' }, { authorization: `Bearer ${SECRET_KEY}` });
+    assert.equal(bad.status, 400);
+
+    const mismatch = await s.challenge({ install_id: 'b2b2b2b2-0000-4000-8000-000000000021', context: 'ctx-once', subject: 'acct-2' });
+    assert.equal(mismatch.status, 400);
+    assert.equal(mismatch.body.error.code, 'subject_mismatch');
+    const retry = await s.challenge({ install_id: 'b2b2b2b2-0000-4000-8000-000000000021', context: 'ctx-once' });
+    assert.equal(retry.status, 201, 'the same install may use it again (SDK retry)');
+    const other = await s.challenge({ install_id: 'b2b2b2b2-0000-4000-8000-000000000022', context: 'ctx-once' });
+    assert.equal(other.status, 409);
+    assert.equal(other.body.error.code, 'context_already_used');
+    const v = await submitFor(s, 'b2b2b2b2-0000-4000-8000-000000000021', { fields: { context: 'ctx-once' } });
+    assert.equal(claimsOf(s, v.body.decision_token).subj, 'acct-1', 'the registered subject');
+    s.clock.advance(11 * 60_000);
+    const late = await s.challenge({ install_id: 'b2b2b2b2-0000-4000-8000-000000000023', context: 'ctx-once' });
+    assert.equal(late.status, 201, 'expired: an ordinary unregistered context again');
   });
 });
 
@@ -490,12 +533,12 @@ describe('threat-model fixes: attestation downgrade (T1)', () => {
       assert.ok((await signalsOf(s, stripped.body.verification_id)).includes('attestation.downgrade'));
 
       // An attested verification for an account, then the same account from a fresh install without attestation.
-      const ch = await s.challenge({ install_id: attestedInstall, subject: 'acct-dg' });
+      const ch = await s.challenge({ install_id: attestedInstall, ...(await bind(s, 'ctx-dg-1', 'acct-dg')) });
       const { bytes, b64 } = boundSample('ios-valid.json', ch.body.challenge_id, s.clock.nowMs(), (e) => { e.device.install_id = attestedInstall; });
       const assertion = fx.assert(requestHash(ch.body.challenge_id, fromB64url(ch.body.nonce)!, bytes), 1).toString('base64url');
       const attested = await s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: b64, attestation: { provider: 'apple_app_attest', key_id: fx.keyId, assertion } });
       assert.equal(attested.body.decision, 'VERIFIED');
-      const otherInstall = await submitFor(s, 'c3c3c3c3-0000-4000-8000-000000000002', { fields: { subject: 'acct-dg' } });
+      const otherInstall = await submitFor(s, 'c3c3c3c3-0000-4000-8000-000000000002', { fields: await bind(s, 'ctx-dg-2', 'acct-dg') });
       assert.equal(otherInstall.body.decision, 'SUSPICIOUS');
       assert.ok((await signalsOf(s, otherInstall.body.verification_id)).includes('attestation.downgrade'));
 

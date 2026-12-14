@@ -118,11 +118,18 @@ export class AttestationVerifier {
       return { status: 'invalid', provider: 'apple_app_attest', detail: 'counter_race' };
     }
     const riskMetric = this.#deps.riskMetric;
-    if (!riskMetric) return { status: 'valid', provider: 'apple_app_attest' };
+    if (!riskMetric) return { status: 'valid', provider: 'apple_app_attest', keyId: key.keyId };
     // Scored from the previous refresh; the next one runs in the background.
     const metric = riskMetric.currentMetric(key);
+    const unavailable = riskMetric.unavailable(key, app);
     riskMetric.refreshIfDue(key, app);
-    return metric === undefined ? { status: 'valid', provider: 'apple_app_attest' } : { status: 'valid', provider: 'apple_app_attest', riskMetric: metric };
+    return {
+      status: 'valid',
+      provider: 'apple_app_attest',
+      keyId: key.keyId,
+      ...(metric === undefined ? {} : { riskMetric: metric }),
+      ...(unavailable ? { riskMetricUnavailable: true as const } : {}),
+    };
   }
 
   async #playIntegrity(token: string, app: TenantApp, requestHash: Buffer): Promise<AttestationOutcome> {

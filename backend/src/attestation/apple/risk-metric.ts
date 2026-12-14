@@ -21,10 +21,22 @@ const RETRY_PERMANENT_MS = 24 * HOUR;
 
 export type RefreshResult = 'updated' | 'not_modified' | 'rejected' | 'failed' | 'skipped';
 
-/** When to try the first refresh of a newly registered key: the attestation receipt's not-before time. */
+/** Latest first refresh: the not-before time read from an unverified receipt is capped at this. */
+export const MAX_INITIAL_REFRESH_DELAY_MS = 24 * HOUR;
+/**
+ * A key Apple has not accepted a receipt for this long after registration is scored
+ * (`attestation.risk_metric_unavailable`): its receipt was missing, forged or rejected.
+ */
+export const RISK_METRIC_GRACE_MS = 72 * HOUR;
+
+/**
+ * When to try the first refresh of a newly registered key: the attestation receipt's not-before
+ * time, which is read without verifying the receipt, so it is only a hint and is capped
+ * (a forged far-future value must not stop refreshes).
+ */
 export function initialRefreshAfterMs(receipt: Buffer | null, registeredAtMs: number): number {
   const notBefore = receipt ? readReceiptPayloadUnverified(receipt)?.notBeforeMs : null;
-  return Math.max(registeredAtMs, notBefore ?? registeredAtMs);
+  return Math.min(Math.max(registeredAtMs, notBefore ?? registeredAtMs), registeredAtMs + MAX_INITIAL_REFRESH_DELAY_MS);
 }
 
 /**
@@ -43,6 +55,16 @@ export class AppAttestRiskMetric {
 
   constructor(deps: AppAttestRiskMetricDeps) {
     this.#d = deps;
+  }
+
+  /**
+   * True when the metric is configured for this app but Apple has never accepted the key's receipt
+   * within `RISK_METRIC_GRACE_MS` of registration. Such a key would otherwise never be scored.
+   */
+  unavailable(key: AppAttestKey, app: TenantApp): boolean {
+    return this.#d.credentials(app) !== null
+      && key.receiptAcceptedAtMs === undefined
+      && this.#d.clock.nowMs() - key.registeredAtMs > RISK_METRIC_GRACE_MS;
   }
 
   /** The metric to score for this key, or undefined when there is none recent enough. */
@@ -76,7 +98,7 @@ export class AppAttestRiskMetric {
     const count = (outcome: RefreshResult) => this.#d.metrics.increment('geoverify_app_attest_receipt_refreshes_total', { result: outcome });
 
     if (result.kind === 'not_modified') {
-      await this.#d.keys.updateReceipt(key.keyId, { receiptRefreshAfterMs: now + RETRY_NOT_MODIFIED_MS });
+      await this.#d.keys.updateReceipt(key.keyId, { receiptRefreshAfterMs: now + RETRY_NOT_MODIFIED_MS, receiptAcceptedAtMs: now });
       count('not_modified');
       return 'not_modified';
     }
@@ -103,6 +125,7 @@ export class AppAttestRiskMetric {
       receipt: result.receipt,
       ...(riskMetric === null ? {} : { riskMetric: { value: riskMetric, receivedAtMs: now } }),
       receiptRefreshAfterMs: Math.max(now + RECEIPT_REFRESH_INTERVAL_MS, notBeforeMs ?? 0),
+      receiptAcceptedAtMs: now,
     });
     count('updated');
     return 'updated';

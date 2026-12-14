@@ -48,6 +48,7 @@ app, platform or install (`CHALLENGE_INVALID`).
 | `attestation.downgrade` | attestation | `suspiciousScore` | ATTESTATION_UNAVAILABLE | No attestation from an install or account that attested before (also when the tenant allows unattested results) |
 | `attestation.device_verdict` | attestation | reject (high) · 35/50 (standard) | DEVICE_INTEGRITY_COMPROMISED | Play Integrity device tier below `minimumDeviceTier` |
 | `attestation.risk_metric` | attestation | 30 · 45 above 3× the maximum | DEVICE_REPUTATION_RISK | App Attest risk metric (keys this app attested on the device in 30 days) above `appAttestRiskMetricMax` |
+| `attestation.risk_metric_unavailable` | attestation | 30 | DEVICE_REPUTATION_RISK | The risk metric is configured, but Apple has not accepted this key's receipt in the 72 h since registration (receipt dropped, forged or rejected; docs/threat-model.md T19) |
 | `attestation.play_device_activity` | attestation | 30 (LEVEL_4) · 15 (LEVEL_3) | DEVICE_REPUTATION_RISK | Play Integrity recent device activity: unusually many integrity requests (farms, automation) |
 | `attestation.play_protect` | attestation | 25 (HIGH_RISK) · 15 (MEDIUM_RISK) | DEVICE_INTEGRITY_COMPROMISED | Play Protect verdict |
 | `attestation.play_app_access` | attestation | 20 | DEVICE_INTEGRITY_COMPROMISED | An app not installed from Play can control the device (`UNKNOWN_CONTROLLING`) |
@@ -144,11 +145,17 @@ changes device behaviour on the next verification, with no app release.
     key store durable.
   - The DeviceCheck flag is set only when the decision is REJECTED, App Attest verified the
     request, and one of `flagOnRules` fired (default `location.simulated`, `integrity.hooking`,
-    `integrity.tamper`; a jailbreak alone does not flag). Requiring the genuine app on that device
-    is what stops anyone from flagging somebody else's device. Apple's bits survive reinstalls,
-    which is the point: reinstall-and-retry no longer starts from a clean slate.
+    `integrity.tamper`; a jailbreak alone does not flag), and each App Attest key sets at most one
+    flag. Nothing ties the device token in the evidence to the device that signed (Apple offers no
+    link), so a genuine app on an attacker's phone could carry a victim's token; the one-flag-per-key
+    limit makes each such victim cost the attacker a new key, which raises their own risk metric
+    (docs/threat-model.md T18). Apple's bits survive reinstalls, which is the point:
+    reinstall-and-retry no longer starts from a clean slate.
+  - A key whose receipt Apple never accepts (`attestation.risk_metric_unavailable`) is scored like a
+    suspicious metric: otherwise dropping the receipt at registration would escape the metric.
 - **History only stores VERIFIED locations**, rounded to ~110 m, the last 5 per install and
-  per account (`subject`), for 24 h by default. A spoofed location does not poison the next genuine one.
+  per account (`subject`, only when the customer backend registered it with the context), for 24 h
+  by default. A spoofed location does not poison the next genuine one.
 - **Thresholds are first guesses.** Weights and cut-offs need calibration against labelled
   real-device data before production; track false positives per rule
   (`GET /v1/verifications/{id}` exposes the triggered rules).

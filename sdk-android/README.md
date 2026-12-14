@@ -70,7 +70,9 @@ device, so it is consistency evidence, not proof.
 - **No scans:** the SDK reads the system's *cached* Wi-Fi scan results (`WifiManager.getScanResults()`) plus the
   current connection; it never calls `startScan()`, so it costs no extra battery and is not subject to scan
   throttling. Cell info is requested fresh on Android 10+ (`requestCellInfoUpdate`, at most 1.5 s) and read from
-  the cache otherwise. The whole collection runs alongside the other collectors and is bounded to 2 s.
+  the cache otherwise. Cached scan results and neighbour cells older than 2 minutes are dropped on the device
+  (they could show where the user was earlier, and the backend would ignore them); the connected access point and
+  the serving cell are kept. The whole collection runs alongside the other collectors and is bounded to 2 s.
 - **Missing data is never a failure:** no permission, location off, no Wi-Fi or SIM, nothing in range, a timeout or
   a platform error only marks the section `unavailable` (or leaves a list empty). The verification goes on, and the
   backend never treats missing radio data as manipulation. Values the platform does not know, or reports outside

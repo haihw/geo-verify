@@ -87,7 +87,9 @@ export class VerificationService {
     const challenge = await this.#d.challenges.get(challengeId);
     if (!challenge || challenge.tenantId !== tenant.id || challenge.purpose !== 'verification') {
       // Not consumed: the challenge (if it exists) belongs to someone else.
-      return this.#hardReject({ tenant, challengeId, platform: challenge?.platform ?? 'unknown', appId: challenge?.appId ?? 'unknown', level: null, context: null, subject: null, installId: null, fingerprint: null, clientIp, startedAtMs },
+      // Not stored either: anyone with the public key can name made-up challenges, and keeping a
+      // record and a dataset event for each would let them fill memory and disk (T17).
+      return this.#hardReject({ tenant, challengeId, platform: challenge?.platform ?? 'unknown', appId: challenge?.appId ?? 'unknown', level: null, context: null, subject: null, installId: null, fingerprint: null, clientIp, startedAtMs, persist: false },
         Reason.CHALLENGE_INVALID, 'freshness.challenge_unknown');
     }
 
@@ -112,7 +114,8 @@ export class VerificationService {
         throw new HttpError(503, 'verification_in_progress', 'retry the identical request shortly', { 'retry-after': '1' });
       }
       this.#d.metrics.increment('geoverify_replays_total');
-      return this.#hardReject({ ...bindingOf(challenge), tenant, challengeId, fingerprint: null, clientIp, startedAtMs },
+      // Counted, not stored: a used challenge can be resubmitted with new bodies until it expires.
+      return this.#hardReject({ ...bindingOf(challenge), tenant, challengeId, fingerprint: null, clientIp, startedAtMs, persist: false },
         Reason.REPLAY_DETECTED, 'freshness.replay');
     }
 
@@ -149,7 +152,9 @@ export class VerificationService {
     // History and attestation state are kept per install and per customer account (`subject`), so
     // rotating the client-chosen install ID does not wipe them (docs/threat-model.md T5). App Attest
     // keys are bound to one install, so on iOS a new install ID also costs a new attested key.
-    const subjects = [installSubject(challenge), ...(challenge.subject ? [accountSubject(tenant.id, challenge.subject)] : [])];
+    // Account state only for a subject the customer backend bound (registered context): anyone can
+    // name someone else's handle in a challenge, and must not write that account's history (T5).
+    const subjects = [installSubject(challenge), ...(challenge.subject && challenge.subjectBound ? [accountSubject(tenant.id, challenge.subject)] : [])];
     const deviceCheck = this.#d.deviceCheck?.enabledFor(app) ? this.#d.deviceCheck : null;
     const deviceToken = deviceCheck && evidence.deviceCheck.status === 'collected' ? evidence.deviceCheck.token : null;
     const policy = resolvePolicy(challenge.level, tenant.policyOverrides);
@@ -203,7 +208,10 @@ export class VerificationService {
       fix,
     });
     if (deviceCheck && deviceToken && deviceCheck.shouldFlag(app, { decision: assessment.decision, signals: assessment.signals, attestation, current: deviceFlag })) {
-      deviceCheck.flag(app, deviceToken, { tenant: tenant.id, verificationId: response.verification_id });
+      deviceCheck.flag(app, deviceToken, {
+        tenant: tenant.id, verificationId: response.verification_id,
+        ...(attestation.status === 'valid' && attestation.keyId ? { keyId: attestation.keyId } : {}),
+      });
     }
     return response;
   }
@@ -266,7 +274,7 @@ export class VerificationService {
       platform: base.platform, appId: base.appId, context: base.context, subject: base.subject, score: outcome.score, signals: outcome.signals,
       attestationProvider: outcome.attestationProvider, response,
     };
-    await this.#d.verifications.put(record);
+    if (base.persist !== false) await this.#d.verifications.put(record);
 
     const latency = now - base.startedAtMs;
     this.#d.metrics.increment('geoverify_verifications_total', { decision: outcome.decision, platform: base.platform });
@@ -275,7 +283,7 @@ export class VerificationService {
       tenant: base.tenant.id, verification_id: id, decision: outcome.decision, reasons: outcome.reasons,
       rules: outcome.signals.map((sig) => sig.rule), score: outcome.score, assurance: outcome.assurance, latency_ms: latency,
     });
-    this.#recordEvent(base, outcome, id, now);
+    if (base.persist !== false) this.#recordEvent(base, outcome, id, now);
     return response;
   }
 
@@ -306,6 +314,11 @@ export class VerificationService {
 
 interface FinishBase {
   tenant: Tenant;
+  /**
+   * false: return the signed rejection but keep no record (`GET /v1/verifications/{id}` answers
+   * 404) and no dataset event. Used when the challenge is unknown or another tenant's.
+   */
+  persist?: boolean;
   challengeId: string;
   platform: string;
   appId: string;

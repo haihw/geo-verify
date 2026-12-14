@@ -106,6 +106,12 @@ export function createHandler(s: Services): RequestListener {
       return sendJson(res, 200, response);
     }
 
+    if (req.method === 'POST' && path === '/v1/verification-contexts') {
+      const tenant = secretTenant(req);
+      limit(s.limits.verificationContextsPerTenant, `tenant:${tenant.id}`, 'verification_contexts_per_tenant');
+      return sendJson(res, 201, await s.contextService.register(tenant, await readJson(req, maxBytes)));
+    }
+
     if (req.method === 'POST' && path === '/v1/outcomes') {
       const tenant = secretTenant(req);
       if (!s.events.enabled) throw new HttpError(404, 'outcomes_disabled', 'outcome collection is off on this server (events.store is none)');

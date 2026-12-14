@@ -28,6 +28,7 @@ const attestationFailures: [string, () => ReturnType<typeof check>, string][] = 
   ['key id that is not the credential', () => check(fx.attest(clientDataHash), { keyId: Buffer.alloc(32, 7).toString('base64') }), 'key_id'],
   ['expired certificates', () => check(fx.attest(clientDataHash), { nowMs: now.getTime() + 365 * 24 * 3600_000 }), 'certificate_expired'],
   ['garbage bytes', () => check(Buffer.from('not cbor')), 'cbor'],
+  ['receipt stripped (would escape the risk metric)', () => check(fx.attest(clientDataHash, { noReceipt: true })), 'receipt_missing'],
 ];
 for (const [name, run, error] of attestationFailures) {
   test(`App Attest attestation rejected: ${name}`, () => {

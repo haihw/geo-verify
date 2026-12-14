@@ -115,7 +115,7 @@ Headers: `X-GeoVerify-Client-Key`.
 | `install_id` | Random UUID the SDK generates once per install and keeps (Keychain / no-backup storage). Not a hardware identifier |
 | `verification_level` | `standard` or `high`. **Can only raise** the configured minimum; the effective level is `max(requested, tenant minimumLevel, app minimumLevel)`. It is the `lvl` claim of the decision token, which the customer's backend checks |
 | `context` | Optional, verification challenges only. A one-time value the **customer's backend** issued for the user's session, passed through the app. Echoed as the `ctx` claim. 1–128 characters of `A–Z a–z 0–9 . _ ~ : -`. Opaque to GeoVerify |
-| `subject` | Optional, verification challenges only. A stable, opaque handle of the customer's account (e.g. `base64url(HMAC-SHA256(key, user_id))`), never a raw identifier. Echoed as `subj`; the backend also keeps verification history and attestation state per subject (docs/privacy.md). Same format as `context` |
+| `subject` | Optional, verification challenges only. A stable, opaque handle of the customer's account (e.g. `base64url(HMAC-SHA256(key, user_id))`), never a raw identifier. Echoed as `subj`. The backend keeps verification history and attestation state per subject (docs/privacy.md) **only when the subject is bound**: the `context` was registered with this subject through `POST /v1/verification-contexts` (§4.1). A subject the app sends on its own is echoed but touches no account state, because anyone can name someone else's handle (docs/threat-model.md T5). Same format as `context` |
 
 `201 Created`:
 
@@ -153,8 +153,37 @@ Headers: `X-GeoVerify-Client-Key`.
 - A challenge is **single use** and expires after `expires_at_ms` (server clock, default 120 s).
 - Errors: `400 invalid_request`, `400 context_required` (the tenant has `requireContext` and the
   verification challenge has no `context`; the SDKs report `CONFIGURATION_INVALID`),
-  `401 invalid_client_key`, `403 app_not_allowed`, `429 rate_limited` (per IP or IPv6 /64, per
-  install ID, and an optional tenant-wide valve).
+  `400 subject_mismatch` (the `context` was registered with a different `subject`),
+  `401 invalid_client_key`, `403 app_not_allowed`, `409 context_already_used` (another install
+  already claimed this registered `context`), `429 rate_limited` (per IP or IPv6 /64, per install
+  ID, and an optional tenant-wide valve).
+
+### 4.1 `POST /v1/verification-contexts` (customer backend, secret key)
+
+The customer's backend starts each verification by registering the one-time `context` it hands to
+the app, together with the signed-in account's `subject`:
+
+```http
+POST /v1/verification-contexts
+Authorization: Bearer sk_…
+
+{ "context": "sess_9f2c:checkout-1", "subject": "u_Jk3xWc1Zs8n4Q" }
+```
+
+`201 Created` → `{ "context": "…", "subject": "…", "expires_at_ms": 1795700600000 }`.
+
+- `context` is required, `subject` optional; both use the challenge's format. Use a fresh context
+  per verification: `409 context_already_registered` while one is live.
+- The registration lasts 10 minutes. The first install whose challenge names the context claims
+  it; the same install may name it again (an SDK restart after `CHALLENGE_EXPIRED`), any other
+  gets `409 context_already_used`. After expiry the context behaves like an unregistered one.
+- A challenge naming a registered context takes the subject from the registration and binds it:
+  only then does the backend read and write account history and attestation state for it.
+- Errors: `400 invalid_request`, `401 invalid_secret_key`, `409`, `429` (per tenant,
+  `rateLimits.verificationContextsPerMinutePerTenant`, and a server-wide cap on live
+  registrations).
+- Unregistered contexts keep working as before (echoed as `ctx`), so this is opt-in; it is what
+  makes account-level history safe to use.
 
 ## 5. `POST /v1/attestations/apple` (App Attest key registration)
 
@@ -176,6 +205,9 @@ The backend verifies, per Apple's documentation:
 3. `SHA-256(leaf public key, uncompressed X9.62 point)` equals the decoded `key_id` and the credential ID in `authData`.
 4. `rpIdHash` equals `SHA-256("<TEAM_ID>.<bundle_id>")`.
 5. `signCount` is 0, and `aaguid` matches the tenant's configured environment (`appattestdevelop` or `appattest\0\0\0\0\0\0\0`).
+6. `attStmt.receipt` is present (Apple always includes it). It is outside the signed nonce, so it is
+   not trusted: it is only exchanged with Apple for receipts carrying the fraud risk metric, and a
+   key whose receipt Apple never accepts is scored after 72 hours (docs/threat-model.md T19).
 
 `201 Created` → `{ "key_id": "…", "status": "registered" }`.
 `400 attestation_invalid` → the SDK discards the key and generates a new one next time.
@@ -410,6 +442,9 @@ Android values the platform reports as unavailable (`CellInfo.UNAVAILABLE`) are 
   (the owner's opt-out from location databases), locally administered or multicast BSSIDs
   (randomized addresses and phone hotspots, which move: first octet `& 0x03 ≠ 0`), and the
   placeholder `02:00:00:00:00:00`.
+- **Stale cache:** Android drops cached scan results and neighbour cells older than 2 minutes
+  (the backend's widest observation window); the connected access point and registered cells are
+  kept. Old cached scans could show where the user was earlier, and the backend would ignore them.
 - The whole collection is bounded to 2 s (`timeout`). Errors give `unavailable` / `error`.
 
 The backend never stores BSSIDs or cell identities as sent: see docs/privacy.md.
@@ -439,7 +474,10 @@ Headers: `X-GeoVerify-Client-Key`.
 The challenge makes a submission idempotent. If the backend receives a submission
 for an already-consumed challenge **with the same `request_hash` and attestation
 payload**, it returns the original response unchanged. Any other submission for a
-consumed challenge is `REJECTED` with `REPLAY_DETECTED`. SDKs may therefore retry
+consumed challenge is `REJECTED` with `REPLAY_DETECTED`. Such replays, and submissions naming
+an unknown challenge or another tenant's (`CHALLENGE_INVALID`), get a signed rejection but are not
+stored: `GET /v1/verifications/{id}` answers 404 for them and they are not in the learning
+dataset (docs/threat-model.md T17). SDKs may therefore retry
 the identical body after a timeout or 5xx response. If the original is still being
 evaluated, the identical retry gets `503 verification_in_progress` with `Retry-After: 1`.
 
@@ -559,7 +597,10 @@ case the SDK does not contact the backend.
 - `GET /v1/verifications/{verification_id}` with `Authorization: Bearer sk_…` →
   the full record: decision, public reasons, `risk_score` (0–100), triggered
   `signals` (internal rule IDs with dimension and weight), assurance,
-  `verification_level`, `context`, `subject`, timestamps.
+  `verification_level`, `context`, `subject`, timestamps. Unknown-challenge and replay
+  rejections are not stored and answer 404 (§7).
+- `POST /v1/verification-contexts` with `Authorization: Bearer sk_…` → register a context and
+  its account subject before the app verifies (§4.1).
 - `POST /v1/outcomes` with `Authorization: Bearer sk_…` → report what you later learned
   about verifications (confirmed fraud, chargebacks, cleared reviews):
 

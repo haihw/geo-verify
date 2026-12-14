@@ -35,6 +35,8 @@ export interface AttestOverrides {
   counter?: number;
   /** Sign the leaf with a CA that does not chain to the test root. */
   foreignChain?: boolean;
+  /** Leave the receipt out of the attestation statement. */
+  noReceipt?: boolean;
 }
 
 export function appAttestFixture(opts: { teamId: string; bundleId: string; environment: 'development' | 'production'; now: Date }) {
@@ -73,7 +75,7 @@ export function appAttestFixture(opts: { teamId: string; bundleId: string; envir
       const nonceExtension = seq(oid('1.2.840.113635.100.8.2'), octets(seq(explicit(1, octets(nonce)))));
       const issuerKey = o.foreignChain ? rogue.privateKey : intermediate.privateKey;
       const leafDer = certificate({ subject: keyIdBytes.toString('hex'), issuer: 'Test App Attestation CA 1', publicKey: device.publicKey, signer: issuerKey, ca: false, notBefore, notAfter, extensions: [nonceExtension] });
-      return cbor({ fmt: 'apple-appattest', attStmt: { x5c: [leafDer, o.foreignChain ? rogueIntermediateDer : intermediateDer], receipt: Buffer.from('test-receipt') }, authData });
+      return cbor({ fmt: 'apple-appattest', attStmt: { x5c: [leafDer, o.foreignChain ? rogueIntermediateDer : intermediateDer], ...(o.noReceipt ? {} : { receipt: Buffer.from('test-receipt') }) }, authData });
     },
 
     assert(clientDataHash: Buffer, counter: number, o: { rpId?: string; signWith?: KeyObject } = {}): Buffer {

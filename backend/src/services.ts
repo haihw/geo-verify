@@ -6,6 +6,7 @@ import { AppAttestRiskMetric, type AppleCredentials } from './attestation/apple/
 import { HttpAppleServerApi, type AppleServerApi, type AppleServerCredential } from './attestation/apple/server-api.ts';
 import { GoogleApiPlayIntegrityDecoder, type PlayIntegrityDecoder } from './attestation/google/play-integrity.ts';
 import { AttestationVerifier } from './attestation/verifier.ts';
+import { InMemoryVerificationContextStore, VerificationContextService } from './challenge/contexts.ts';
 import { ChallengeService } from './challenge/service.ts';
 import { InMemoryChallengeStore } from './challenge/store.ts';
 import type { Config, TenantApp } from './config.ts';
@@ -35,6 +36,8 @@ export interface Services {
   signer: DecisionSigner;
   challengeStore: InMemoryChallengeStore;
   challengeService: ChallengeService;
+  contextStore: InMemoryVerificationContextStore;
+  contextService: VerificationContextService;
   verificationStore: InMemoryVerificationStore;
   verificationService: VerificationService;
   appAttestKeys: AppAttestKeyStore;
@@ -58,6 +61,7 @@ export interface Services {
     verificationsPerIp: TokenBucketLimiter;
     appAttestRegistrationsPerIp: TokenBucketLimiter;
     outcomesPerTenant: TokenBucketLimiter;
+    verificationContextsPerTenant: TokenBucketLimiter;
   };
   /** Periodic cleanup of expired in-memory state. */
   sweep(): void;
@@ -133,6 +137,7 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
   const appleApi = o.appleServerApi ?? new HttpAppleServerApi({ clock });
 
   const challengeStore = new InMemoryChallengeStore();
+  const contextStore = new InMemoryVerificationContextStore();
   const verificationStore = new InMemoryVerificationStore({ retentionMs: config.retention.verificationRecordsMs });
   const history = new InMemoryHistoryStore({ retentionMs: config.retention.historyMs });
   const attested = new InMemoryAttestedStore({ retentionMs: config.retention.attestedSubjectsMs });
@@ -164,20 +169,24 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
     verificationsPerIp: new TokenBucketLimiter({ perMinute: r.verificationsPerMinutePerIp }),
     appAttestRegistrationsPerIp: new TokenBucketLimiter({ perMinute: r.appAttestRegistrationsPerDayPerIp / 1440, burst: r.appAttestRegistrationsPerDayPerIp }),
     outcomesPerTenant: new TokenBucketLimiter({ perMinute: r.outcomesPerMinutePerTenant }),
+    verificationContextsPerTenant: new TokenBucketLimiter({ perMinute: r.verificationContextsPerMinutePerTenant }),
   };
 
   return {
     config, clock, logger, metrics, signer, challengeStore,
     challengeService: new ChallengeService({
       store: challengeStore, clock, ttlMs: config.challengeTtlMs, deviceCheckEnabled: (app) => deviceCheck?.enabledFor(app) ?? false,
-      radioLocatorConfigured: radioLocator.provider !== 'none',
+      radioLocatorConfigured: radioLocator.provider !== 'none', contexts: contextStore,
     }),
+    contextStore,
+    contextService: new VerificationContextService({ store: contextStore, clock }),
     radioLocator,
     verificationStore, verificationService, appAttestKeys, attestationDeps, history, attested, riskMetric, deviceCheck, events, shadowModels, limits,
     outcomeService: new OutcomeService({ events, clock, metrics, logger }),
     sweep() {
       const now = clock.nowMs();
       challengeStore.sweep(now);
+      contextStore.sweep(now);
       verificationStore.sweep(now);
       history.sweep(now);
       attested.sweep(now);

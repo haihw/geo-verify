@@ -58,6 +58,14 @@ export class DeviceCheckFlags {
   readonly #d: DeviceCheckDeps;
   readonly #inflight = new Set<Promise<void>>();
 
+  /**
+   * App Attest keys that already set a flag. Nothing ties the DeviceCheck token in the evidence to
+   * the device whose key signed it (Apple offers no link), so a genuine app on the attacker's own
+   * phone could carry a victim's token. One flag per key makes each flagged device cost the
+   * attacker a new key, which raises their own device's risk metric (docs/threat-model.md T18).
+   */
+  readonly #flaggedByKey = new Map<string, number>();
+
   constructor(deps: DeviceCheckDeps) {
     this.#d = deps;
   }
@@ -96,6 +104,7 @@ export class DeviceCheckFlags {
     const config = app.apple?.deviceCheckFlag;
     if (!config || !this.enabledFor(app)) return false;
     if (input.decision !== 'REJECTED' || input.attestation.status !== 'valid' || input.attestation.provider !== 'apple_app_attest') return false;
+    if (!input.attestation.keyId || this.#flaggedByKey.has(input.attestation.keyId)) return false;
     if (input.current?.status === 'unavailable' && input.current.reason === 'invalid_token') return false;
     // Already flagged this month: Apple's timestamp has month granularity, so an update adds nothing.
     if (input.current?.status === 'flagged' && input.current.lastUpdate === yearMonth(this.#d.clock.nowMs())) return false;
@@ -104,10 +113,12 @@ export class DeviceCheckFlags {
   }
 
   /** Sets the configured bit in the background. Never throws, never delays the caller. */
-  flag(app: TenantApp, deviceToken: string, context: { tenant: string; verificationId: string }): void {
+  flag(app: TenantApp, deviceToken: string, context: { tenant: string; verificationId: string; keyId?: string }): void {
     const credential = this.#d.credentials(app);
     const config = app.apple?.deviceCheckFlag;
     if (!credential || !config || !app.apple) return;
+    // Recorded before the call, synchronously after shouldFlag: a concurrent request cannot pass too.
+    if (context.keyId) this.#flaggedByKey.set(context.keyId, this.#d.clock.nowMs());
     const bits = config.bit === 1 ? { bit1: true } : { bit0: true };
     const work = this.#d.api.updateTwoBits(credential, app.apple.environment, deviceToken, bits)
       .catch(() => false)

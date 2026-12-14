@@ -2,6 +2,7 @@ package com.example.geoapp
 
 import android.Manifest
 import android.app.Activity
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -49,9 +50,12 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.client_key).text = getString(R.string.client_key, SampleConfig.CLIENT_KEY)
         verifyButton.setOnClickListener { onVerifyClicked() }
 
-        // Scripted runs: `adb shell am start -n com.example.geoapp/.MainActivity --ez autoVerify true`
+        // Debug-only test hook for scripted runs: `adb shell am start -n com.example.geoapp/.MainActivity --ez autoVerify true`
         // (grant location first: `adb shell pm grant com.example.geoapp android.permission.ACCESS_FINE_LOCATION`).
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_VERIFY, false)) onVerifyClicked()
+        // This launcher activity is exported, so any app can send the extra: it is honoured only in debuggable builds.
+        // Do not copy this hook into a production app.
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (debuggable && savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO_VERIFY, false)) onVerifyClicked()
     }
 
     override fun onDestroy() {

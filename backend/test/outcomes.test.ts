@@ -50,13 +50,26 @@ describe('verification events', () => {
     }
   });
 
-  test('requests refused before their evidence is read are recorded too, without features', async () => {
+  test('unknown challenges and replays are answered but leave no record and no event (T17)', async () => {
     const res = await s.post('/v1/verifications', { challenge_id: 'chl_unknownunknownunknown', evidence: 'e30', attestation: NONE });
     assert.equal(res.body.decision, 'REJECTED');
-    const e = eventOf(s, res.body.verification_id)!;
-    assert.deepEqual(e.features, {});
-    assert.deepEqual(e.keys.install, null);
-    assert.equal(e.signals[0]!.rule, 'freshness.challenge_unknown');
+    assert.deepEqual(res.body.reasons, ['CHALLENGE_INVALID']);
+    assert.ok(res.body.decision_token, 'still a signed rejection');
+    assert.equal(eventOf(s, res.body.verification_id), undefined);
+    assert.equal((await s.get(`/v1/verifications/${res.body.verification_id}`, { authorization: `Bearer ${SECRET_KEY}` })).status, 404);
+  });
+
+  test('a challenge used once and then resubmitted with other evidence is not stored again', async () => {
+    const ch = await s.challenge({ install_id: 'e5e5e5e5-0000-4000-8000-000000000001' });
+    const sample = (lat: number) => boundSample('ios-valid.json', ch.body.challenge_id, s.clock.nowMs(), (e) => {
+      e.device.install_id = 'e5e5e5e5-0000-4000-8000-000000000001';
+      for (const f of e.location.fixes) f.latitude = lat;
+    }).b64;
+    const first = await s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: sample(21.0285), attestation: NONE });
+    assert.ok(eventOf(s, first.body.verification_id), 'the first use is recorded');
+    const replay = await s.post('/v1/verifications', { challenge_id: ch.body.challenge_id, evidence: sample(21.5), attestation: NONE });
+    assert.deepEqual(replay.body.reasons, ['REPLAY_DETECTED']);
+    assert.equal(eventOf(s, replay.body.verification_id), undefined);
   });
 
   test('a broken event store never fails a verification', async () => {

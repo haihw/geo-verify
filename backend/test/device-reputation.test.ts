@@ -17,7 +17,7 @@ const TOKEN = Buffer.from('opaque-devicecheck-token').toString('base64');
 const credential: AppleServerCredential = { teamId: TEAM_ID, keyId: 'KEY1234567', privateKey: p256().privateKey };
 
 /** A backend whose iOS app has a DeviceCheck key and flag, talking to a scripted Apple. */
-async function setup(opts: { riskMetric?: number; bits?: () => TwoBitsQuery } = {}) {
+async function setup(opts: { riskMetric?: number; bits?: () => TwoBitsQuery; rejectReceipts?: boolean } = {}) {
   const fx = appAttestFixture({ teamId: TEAM_ID, bundleId: APP_ID, environment: 'development', now: new Date(T0) });
   const rx = receiptFixture({ now: new Date(T0) });
   const tenants = testTenants();
@@ -28,6 +28,7 @@ async function setup(opts: { riskMetric?: number; bits?: () => TwoBitsQuery } = 
   const api: AppleServerApi = {
     async refreshReceipt() {
       apple.refreshes += 1;
+      if (opts.rejectReceipts) return { kind: 'receipt', receipt: Buffer.from('not a receipt Apple signed') };
       if (opts.riskMetric === undefined) return { kind: 'not_modified' };
       const receipt = rx.build({ appId: `${TEAM_ID}.${APP_ID}`, attestedKey: fx.devicePublicKey, type: 'RECEIPT', creationTime: new Date(s.clock.nowMs()), riskMetric: opts.riskMetric });
       return { kind: 'receipt', receipt };
@@ -99,6 +100,18 @@ describe('device reputation end to end', () => {
       assert.deepEqual(second.body.reasons, ['DEVICE_REPUTATION_RISK']);
       assert.ok(second.rules.includes('attestation.risk_metric'));
       assert.equal(apple.refreshes, 1, 'refreshed at most daily');
+    } finally { await s.close(); }
+  });
+
+  test('risk metric: a key Apple never accepts a receipt for is scored after the grace period', async () => {
+    const { s, verify } = await setup({ rejectReceipts: true });
+    try {
+      assert.equal((await verify()).body.decision, 'VERIFIED', 'within the grace period');
+      s.clock.advance(73 * 3600_000);
+      const later = await verify();
+      assert.equal(later.body.decision, 'SUSPICIOUS');
+      assert.deepEqual(later.body.reasons, ['DEVICE_REPUTATION_RISK']);
+      assert.ok(later.rules.includes('attestation.risk_metric_unavailable'));
     } finally { await s.close(); }
   });
 

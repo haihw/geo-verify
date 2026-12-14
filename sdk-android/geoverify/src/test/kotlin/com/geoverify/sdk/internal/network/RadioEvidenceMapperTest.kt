@@ -59,7 +59,7 @@ class RadioEvidenceMapperTest {
         nanos: Long? = now - 900 * ms,
     ) = RawCell(type, mcc, mnc, areaCode, cellId, pci, signal, timingAdvance, registered, millis, nanos)
 
-    private fun one(raw: RawCell): CellObservation = RadioEvidenceMapper.cells(listOf(raw), 16).single()
+    private fun one(raw: RawCell): CellObservation = RadioEvidenceMapper.cells(listOf(raw), now, 16).single()
 
     private fun section(wifi: List<WifiObservation> = emptyList(), cells: List<CellObservation> = emptyList()): RadioSection =
         RadioEvidenceMapper.toSection(RadioCapture.Collected(wifi, cells), now)
@@ -216,19 +216,101 @@ class RadioEvidenceMapperTest {
 
     @Test
     fun scanAgesAreTakenAtCollectionTimeAndNullWhenOutOfRange() {
-        fun age(timestampMicros: Long?, at: Long = now): Long? =
-            RadioEvidenceMapper.toSection(RadioCapture.Collected(wifi(listOf(ap("00:11:22:33:44:01", timestampMicros = timestampMicros))), emptyList()), at)
-                .wifi.single().ageMs
+        // Connected, so that entries older than MAX_OBSERVATION_AGE_MS are kept and their age_ms bound can be checked.
+        fun age(timestampMicros: Long?, at: Long = now, connected: Boolean = false): Long? {
+            val bssid = "00:11:22:33:44:01"
+            val observations = wifi(listOf(ap(bssid, timestampMicros = timestampMicros)), if (connected) connection(bssid) else null)
+            return RadioEvidenceMapper.toSection(RadioCapture.Collected(observations, emptyList()), at).wifi.single().ageMs
+        }
         assertEquals(1_000L, age((now - 1_000 * ms) / 1_000))
         assertEquals("aged to the later collected_at instant", 3_500L, age((now - 1_000 * ms) / 1_000, at = now + 2_500 * ms))
         assertEquals(0L, age(now / 1_000))
-        assertEquals(RadioEvidenceMapper.MAX_AGE_MS, age((now - RadioEvidenceMapper.MAX_AGE_MS * ms) / 1_000))
-        assertNull("older than 24 h", age((now - (RadioEvidenceMapper.MAX_AGE_MS + 1) * ms) / 1_000))
+        assertEquals(RadioEvidenceMapper.MAX_AGE_MS, age((now - RadioEvidenceMapper.MAX_AGE_MS * ms) / 1_000, connected = true))
+        assertNull("older than 24 h", age((now - (RadioEvidenceMapper.MAX_AGE_MS + 1) * ms) / 1_000, connected = true))
         assertNull("in the future", age((now + 5 * ms) / 1_000))
         assertNull("unset", age(0))
         assertNull("negative", age(-1))
         assertNull("absent", age(null))
         assertNull("overflow", age(Long.MAX_VALUE))
+    }
+
+    // ---- Stale observations (MAX_OBSERVATION_AGE_MS) ----
+
+    private fun scanAgedMs(ageMs: Long): Long = (now - ageMs * ms) / 1_000
+    private val maxObservationAge = RadioEvidenceMapper.MAX_OBSERVATION_AGE_MS
+
+    @Test
+    fun maxObservationAgeMatchesTheBackendsWidestFreshnessWindow() {
+        assertEquals(120_000L, RadioEvidenceMapper.MAX_OBSERVATION_AGE_MS)
+    }
+
+    @Test
+    fun oldCachedScanEntriesAreDroppedAndFreshOnesKept() {
+        val result = wifi(
+            listOf(
+                ap("00:11:22:33:44:01", timestampMicros = scanAgedMs(maxObservationAge + 1)), // just too old
+                ap("00:11:22:33:44:02", timestampMicros = scanAgedMs(maxObservationAge)), // exactly at the limit
+                ap("00:11:22:33:44:03", timestampMicros = scanAgedMs(5_000)),
+                ap("00:11:22:33:44:04", timestampMicros = scanAgedMs(6 * 3_600_000L)), // hours old (e.g. at home)
+            ),
+        )
+        assertEquals(listOf("02", "03"), result.map { it.bssid.takeLast(2) })
+    }
+
+    @Test
+    fun scanEntriesOfUnknownAgeAreKept() {
+        for (timestamp in listOf(null, 0L, -1L, Long.MAX_VALUE, (now + 5 * ms) / 1_000)) {
+            assertEquals("$timestamp", 1, wifi(listOf(ap("00:11:22:33:44:01", timestampMicros = timestamp))).size)
+        }
+    }
+
+    @Test
+    fun anOldScanEntryOfTheConnectedAccessPointIsKept() {
+        val result = wifi(
+            listOf(ap("00:11:22:33:44:01", timestampMicros = scanAgedMs(30 * 60_000L)), ap("00:11:22:33:44:02", timestampMicros = scanAgedMs(30 * 60_000L))),
+            connection("00:11:22:33:44:01"),
+        )
+        assertEquals(listOf("00:11:22:33:44:01"), result.map { it.bssid })
+        assertTrue(result.single().connected)
+    }
+
+    @Test
+    fun anOldOptedOutScanEntryStillKeepsTheConnectionOut() {
+        val result = wifi(
+            listOf(ap("00:11:22:33:44:01", ssid = "Shop_nomap", timestampMicros = scanAgedMs(30 * 60_000L))),
+            connection("00:11:22:33:44:01", ssid = "<unknown ssid>"),
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun staleScanEntriesAreDroppedBeforeTheLimitSoTheyDoNotCrowdOutFreshOnes() {
+        val old = (1..5).map { ap("00:11:22:33:44:0$it", rssi = -30 - it, timestampMicros = scanAgedMs(10 * 60_000L)) }
+        val fresh = (6..8).map { ap("00:11:22:33:44:0$it", rssi = -70 - it, timestampMicros = scanAgedMs(1_000)) }
+        val result = wifi(old + fresh, connection("00:11:22:33:44:aa"), max = 3)
+        assertEquals("connected first, then the strongest fresh entries", listOf("aa", "06", "07"), result.map { it.bssid.takeLast(2) })
+    }
+
+    @Test
+    fun oldNeighbourCellsAreDroppedAndRegisteredCellsKept() {
+        fun nanosAged(ageMs: Long) = now - ageMs * ms
+        val raw = listOf(
+            cell(pci = 1, registered = false, nanos = nanosAged(maxObservationAge + 1)), // old neighbour: dropped
+            cell(pci = 2, registered = true, nanos = nanosAged(3_600_000L)), // old serving cell: kept
+            cell(pci = 3, registered = false, nanos = nanosAged(maxObservationAge)), // at the limit: kept
+            cell(pci = 4, registered = false, millis = (now - 10 * 60_000L * ms) / ms, nanos = nanosAged(1_000)), // millis wins: old
+            cell(pci = 5, registered = false, nanos = nanosAged(500)),
+            cell(pci = 6, registered = false, millis = null, nanos = null), // unknown age: kept
+        )
+        assertEquals(listOf(2, 3, 5, 6), RadioEvidenceMapper.cells(raw, now, 16).map { it.pci })
+    }
+
+    @Test
+    fun staleNeighbourCellsAreDroppedBeforeTheLimit() {
+        val old = (1..10).map { cell(pci = it, signal = -60, registered = false, nanos = now - 10 * 60_000L * ms) }
+        val fresh = listOf(cell(pci = 20, signal = -110, registered = false), cell(pci = 21, signal = -100, registered = false))
+        val serving = cell(pci = 30, signal = -120, registered = true, nanos = now - 10 * 60_000L * ms)
+        assertEquals(listOf(30, 21), RadioEvidenceMapper.cells(old + fresh + serving, now, 2).map { it.pci })
     }
 
     // ---- Ordering and caps ----
@@ -266,9 +348,9 @@ class RadioEvidenceMapperTest {
             cell(pci = 4, signal = -85, registered = false),
             cell(pci = 5, signal = 7, registered = false), // out of range → null
         )
-        assertEquals(listOf(3, 4, 1, 2, 5), RadioEvidenceMapper.cells(raw, 16).map { it.pci })
-        assertEquals(listOf(3, 4), RadioEvidenceMapper.cells(raw, 2).map { it.pci })
-        assertEquals(16, RadioEvidenceMapper.cells((0 until 40).map { cell(pci = it) }, 1_000).size)
+        assertEquals(listOf(3, 4, 1, 2, 5), RadioEvidenceMapper.cells(raw, now, 16).map { it.pci })
+        assertEquals(listOf(3, 4), RadioEvidenceMapper.cells(raw, now, 2).map { it.pci })
+        assertEquals(16, RadioEvidenceMapper.cells((0 until 40).map { cell(pci = it) }, now, 1_000).size)
     }
 
     // ---- Cell values ----
@@ -409,7 +491,7 @@ class RadioEvidenceMapperTest {
             }
             val capture = RadioCapture.Collected(
                 RadioEvidenceMapper.wifi(WifiSnapshot(scans, connected), now, random.nextInt(-5, 100)),
-                RadioEvidenceMapper.cells(cells, random.nextInt(-5, 30)),
+                RadioEvidenceMapper.cells(cells, now, random.nextInt(-5, 30)),
             )
             val radio = RadioEvidenceMapper.toSection(capture, now + random.nextLong(0, 10_000) * ms)
             val json = JsonReader.parse(EvidenceSerializer.serialize(document(radio))).asObject()!!

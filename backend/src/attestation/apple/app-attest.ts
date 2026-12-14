@@ -124,7 +124,10 @@ export function verifyAttestation(params: {
   if (authData.length < 55 + credentialIdLength) return fail('auth_data');
   if (!equal(authData.subarray(55, 55 + credentialIdLength), keyIdBytes)) return fail('credential_id');
 
+  // Apple always includes the receipt. It is outside the signed nonce, so a client can drop it to
+  // escape the fraud risk metric (the backend can only refresh a key that has one): refuse that.
   const receipt = bytesOf(cborMapGet(attStmt, 'receipt') ?? null);
+  if (!receipt || receipt.length === 0) return fail('receipt_missing');
   return {
     ok: true,
     keyIdBytes,
