@@ -14,7 +14,9 @@ import com.geoverify.sdk.internal.location.AndroidFixSourceSelector
 import com.geoverify.sdk.internal.location.AndroidLocationAccess
 import com.geoverify.sdk.internal.location.GatheringLocationCollector
 import com.geoverify.sdk.internal.network.AndroidNetworkProbe
+import com.geoverify.sdk.internal.network.AndroidRadioProbe
 import com.geoverify.sdk.internal.network.DefaultNetworkCollector
+import com.geoverify.sdk.internal.network.DefaultRadioCollector
 import com.geoverify.sdk.internal.sensor.AndroidMotionSensorSource
 import com.geoverify.sdk.internal.sensor.SamplingMotionCollector
 import com.geoverify.sdk.internal.transport.Backoff
@@ -51,13 +53,15 @@ internal object AndroidDependencies {
     fun create(context: Context, configuration: GeoVerifyConfiguration): Dependencies {
         val io = Dispatchers.IO
         val playServices = AndroidPlayServicesAvailability(context, io)
+        val locationAccess = AndroidLocationAccess(context)
         return Dependencies(
             clock = AndroidClock,
-            locationAccess = AndroidLocationAccess(context),
+            locationAccess = locationAccess,
             locationCollector = GatheringLocationCollector(AndroidFixSourceSelector(context, playServices), AndroidClock),
             integrityCollector = DefaultIntegrityCollector(IntegrityDetector(AndroidIntegrityProbes()), io),
             networkCollector = DefaultNetworkCollector(AndroidNetworkProbe(context), io),
             motionCollector = SamplingMotionCollector(AndroidMotionSensorSource(context)),
+            radioCollector = DefaultRadioCollector(AndroidRadioProbe(context), locationAccess, AndroidClock, io),
             attestation = PlayIntegrityAttestor(
                 cloudProjectNumber = configuration.playIntegrityCloudProjectNumber,
                 playServices = playServices,

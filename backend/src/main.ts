@@ -41,7 +41,7 @@ server.listen(config.server.port, config.server.host, () => {
     host: config.server.host, port: config.server.port, tls: Boolean(tls), tenants: config.tenants.length,
     app_attest: Boolean(services.attestationDeps.appleRootCa), play_integrity: Boolean(services.attestationDeps.playIntegrity),
     app_attest_risk_metric: Boolean(services.riskMetric), device_check_flags: Boolean(services.deviceCheck),
-    events: config.events.store, shadow_models: services.shadowModels.map((m) => m.id),
+    events: config.events.store, shadow_models: services.shadowModels.map((m) => m.id), radio_locator: services.radioLocator.provider,
   });
 });
 

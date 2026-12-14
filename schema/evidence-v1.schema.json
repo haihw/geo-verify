@@ -42,7 +42,8 @@
     "integrity": { "$ref": "#/$defs/integrity" },
     "network": { "$ref": "#/$defs/network" },
     "motion": { "$ref": "#/$defs/motion" },
-    "device_check": { "$ref": "#/$defs/device_check" }
+    "device_check": { "$ref": "#/$defs/device_check" },
+    "radio": { "$ref": "#/$defs/radio" }
   },
   "$defs": {
     "status": { "enum": ["collected", "unavailable", "not_requested"] },
@@ -138,6 +139,51 @@
       },
       "if": { "properties": { "status": { "const": "collected" } } },
       "then": { "required": ["token"] }
+    },
+    "nullableInteger": { "type": ["integer", "null"] },
+    "radio": {
+      "description": "Schema 1.2: Wi-Fi access points and cell towers the device can see, sent when the challenge policy enables radio. See docs/protocol.md section 6.4.",
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "wifi": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "required": ["bssid"],
+            "properties": {
+              "bssid": { "type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$" },
+              "rssi_dbm": { "type": ["integer", "null"], "minimum": -127, "maximum": 0 },
+              "frequency_mhz": { "type": ["integer", "null"], "minimum": 2000, "maximum": 8000 },
+              "connected": { "type": ["boolean", "null"] },
+              "age_ms": { "type": ["integer", "null"], "minimum": 0, "maximum": 86400000 }
+            }
+          }
+        },
+        "cells": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "enum": ["gsm", "wcdma", "tdscdma", "lte", "nr"] },
+              "mcc": { "type": ["string", "null"], "pattern": "^[0-9]{3}$" },
+              "mnc": { "type": ["string", "null"], "pattern": "^[0-9]{2,3}$" },
+              "area_code": { "type": ["integer", "null"], "minimum": 0, "maximum": 16777215 },
+              "cell_id": { "type": ["integer", "null"], "minimum": 0, "maximum": 68719476735 },
+              "pci": { "type": ["integer", "null"], "minimum": 0, "maximum": 1007 },
+              "signal_dbm": { "type": ["integer", "null"], "minimum": -160, "maximum": 0 },
+              "timing_advance": { "type": ["integer", "null"], "minimum": 0, "maximum": 4000 },
+              "registered": { "type": ["boolean", "null"] },
+              "age_ms": { "type": ["integer", "null"], "minimum": 0, "maximum": 86400000 }
+            }
+          }
+        }
+      }
     }
   }
 }

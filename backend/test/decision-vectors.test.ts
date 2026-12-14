@@ -43,6 +43,10 @@ for (const c of cases) {
       attestation,
       ipIntel: ip ? { country: ip.country, latitude: ip.latitude, longitude: ip.longitude, accuracyRadiusKm: ip.accuracy_radius_km, anonymizer: ip.anonymizer } : null,
       history: (ctx.history ?? []).map((h: any) => ({ latitude: h.latitude, longitude: h.longitude, horizontalAccuracyM: h.horizontal_accuracy_m, observedAtMs: h.observed_at_ms })),
+      radio: ctx.radio ? {
+        latitude: ctx.radio.latitude, longitude: ctx.radio.longitude, accuracyM: ctx.radio.accuracy_m, source: ctx.radio.source,
+        matchedWifi: ctx.radio.matched_wifi, matchedCells: ctx.radio.matched_cells, maxAgeMs: ctx.radio.max_age_ms,
+      } : null,
     });
     const debug = `signals: ${JSON.stringify(result.signals.map((s) => [s.rule, s.action, s.weight]))} score=${result.score}`;
     assert.equal(result.decision, c.expected.decision, debug);

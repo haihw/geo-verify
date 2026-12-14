@@ -37,8 +37,8 @@ Build the SDK from this directory:
 
 ## Manifest and permissions
 
-The SDK manifest declares only `INTERNET` and `ACCESS_NETWORK_STATE`. **Your app** declares and requests location
-permission; the SDK never shows a prompt:
+The SDK manifest declares only `INTERNET`, `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` (normal permissions,
+granted at install). **Your app** declares and requests location permission; the SDK never shows a prompt:
 
 ```xml
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -51,6 +51,34 @@ is off, the SDK returns `UnableToVerify(LOCATION_PERMISSION_DENIED)` or `UnableT
 immediately, without contacting the backend.
 
 Motion sensors need no permission. The SDK samples at most 200 Hz, so `HIGH_SAMPLING_RATE_SENSORS` is not needed.
+
+## Radio environment (Wi-Fi and cells)
+
+When the challenge policy asks for it (`policy.radio`, protocol §4 and §6.4), the evidence includes the Wi-Fi access
+points and cell towers the device can see. The backend compares their known positions with the GPS fix: an
+independent estimate of where the device is. Like every client-side signal it can be forged on a compromised
+device, so it is consistency evidence, not proof.
+
+- **What is collected:** for each access point its BSSID, signal strength, frequency, whether the device is
+  connected to it and how old the observation is; for each cell its technology (GSM, WCDMA, TD-SCDMA, LTE, NR),
+  MCC/MNC, area code (LAC/TAC), cell ID, physical cell ID, signal strength, timing advance and whether it is the
+  serving cell. At most the policy's `max_wifi` (≤ 50) access points and `max_cells` (≤ 16) cells, connected or
+  serving first, then strongest first.
+- **Permissions:** your app's `ACCESS_FINE_LOCATION` (granted at runtime), the SDK's own `ACCESS_WIFI_STATE`
+  (declared in its manifest, nothing to do) and the device location setting on. With only approximate location the
+  section is reported as `unavailable` / `permission_denied`.
+- **No scans:** the SDK reads the system's *cached* Wi-Fi scan results (`WifiManager.getScanResults()`) plus the
+  current connection; it never calls `startScan()`, so it costs no extra battery and is not subject to scan
+  throttling. Cell info is requested fresh on Android 10+ (`requestCellInfoUpdate`, at most 1.5 s) and read from
+  the cache otherwise. The whole collection runs alongside the other collectors and is bounded to 2 s.
+- **Missing data is never a failure:** no permission, location off, no Wi-Fi or SIM, nothing in range, a timeout or
+  a platform error only marks the section `unavailable` (or leaves a list empty). The verification goes on, and the
+  backend never treats missing radio data as manipulation. Values the platform does not know, or reports outside
+  the protocol's ranges, are sent as `null`.
+- **Privacy:** network names (SSIDs) are never sent, stored or logged; the SDK reads the name only to honour the
+  owner's opt-out and leaves out every access point whose SSID ends in `_nomap`. It also leaves out randomised
+  (locally administered) and multicast BSSIDs, such as phone hotspots, which move with their owner. Without
+  `policy.radio` enabled, nothing is read and the evidence says `"radio": { "status": "not_requested" }`.
 
 ## Play Integrity setup
 
@@ -214,6 +242,8 @@ not change what the device shows: the on-device decision stays display-only.
      build properties, Frida/Xposed artefacts, attached debugger.
    - **Network**: connection type, VPN transport, proxy configured, carrier network country.
    - **Motion**: accelerometer and gyroscope magnitude mean/standard deviation over a short window.
+   - **Radio** (only when the policy enables it): cached Wi-Fi scan results and cell info, see
+     [Radio environment](#radio-environment-wi-fi-and-cells).
 4. Serialises the evidence once, computes `request_hash` over those bytes, obtains a Play Integrity token bound to it.
 5. `POST /v1/verifications`; retries the **identical** body up to twice on connection errors or 5xx (the challenge
    makes it idempotent). An expired challenge restarts the flow once.
@@ -249,8 +279,11 @@ The whole call is also bounded by `VerificationOptions.timeoutMillis` (default 1
 - Android does not say whether a fix came from an external accessory (`from_accessory` is always null).
 - `carrier_country_iso` is the network's country as reported by the SIM's network; null without telephony.
 - Speed/bearing accuracies and vertical accuracy are only available on API 26+.
-- No public IP, Wi-Fi SSID/BSSID, cell IDs, raw sensor streams, advertising ID or hardware identifiers are
-  collected. The install ID is a random UUID kept in no-backup storage, reset on uninstall or "clear data".
+- No public IP, Wi-Fi network names (SSIDs), raw sensor streams, advertising ID or hardware identifiers are
+  collected. Access point BSSIDs and cell identities are collected only when the challenge policy enables `radio`
+  (above). The install ID is a random UUID kept in no-backup storage, reset on uninstall or "clear data".
+- Radio evidence depends on what the system has cached: if no app or system service scanned for Wi-Fi recently,
+  the list may be short, stale (see each item's `age_ms`) or empty.
 - The integrity probes do not query the package list (no `QUERY_ALL_PACKAGES`).
 
 ## Security notes

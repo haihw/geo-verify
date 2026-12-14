@@ -194,9 +194,10 @@ Never unlock value on the device's word alone.
 
 | | iOS | Android |
 |---|---|---|
-| Location | `NSLocationWhenInUseUsageDescription`; the **app** requests authorisation. The SDK never shows a prompt | App declares `ACCESS_FINE_LOCATION` (+ `ACCESS_COARSE_LOCATION`) and requests it. The SDK declares only `INTERNET` and `ACCESS_NETWORK_STATE` |
+| Location | `NSLocationWhenInUseUsageDescription`; the **app** requests authorisation. The SDK never shows a prompt | App declares `ACCESS_FINE_LOCATION` (+ `ACCESS_COARSE_LOCATION`) and requests it. The SDK declares only `INTERNET`, `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` |
 | Attestation | App Attest capability (`com.apple.developer.devicecheck.appattest-environment`) | Play Integrity enabled in Play Console + cloud project number |
 | Motion | No prompt for raw accelerometer/gyroscope | None |
+| Radio environment ([protocol §6.4](protocol.md#64-radio-environment-schema-12)), when the backend asks for it | Connected access point only: needs the **Access Wi-Fi Information** capability (`com.apple.developer.networking.wifi-info`) and precise location. Without them the list is empty, never a failure. No cell data on iOS | Cached Wi-Fi scan results (the SDK never starts a scan) and cell info. Needs the app's `ACCESS_FINE_LOCATION` and location services on; the SDK declares `ACCESS_WIFI_STATE`. Otherwise `unavailable`, never a failure |
 
 If permission is denied or location services are off, the SDK returns
 `UnableToVerify(LOCATION_PERMISSION_DENIED | LOCATION_SERVICES_DISABLED)` locally,

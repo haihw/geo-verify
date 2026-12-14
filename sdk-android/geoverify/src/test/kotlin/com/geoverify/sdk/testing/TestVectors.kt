@@ -18,4 +18,11 @@ object TestVectors {
 
     internal fun json(relative: String): JsonObject =
         JsonReader.parse(file(relative).readBytes()).asObject() ?: error("$relative is not a JSON object")
+
+    /** `schema/evidence-v1.schema.json` (path set by Gradle; else next to `test-vectors/`). */
+    internal val evidenceSchema: SchemaValidator by lazy {
+        val file = System.getProperty("geoverify.evidenceSchema")?.let(::File)?.takeIf { it.isFile }
+            ?: File(dir.parentFile, "schema/evidence-v1.schema.json").also { require(it.isFile) { "Missing schema $it" } }
+        SchemaValidator(JsonReader.parse(file.readBytes()).asObject() ?: error("$file is not a JSON object"))
+    }
 }

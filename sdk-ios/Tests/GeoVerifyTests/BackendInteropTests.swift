@@ -16,6 +16,8 @@ struct BackendInteropTests {
     // Throwaway local-development credentials from backend/config/dev.json.
     static let clientKey = "pk_test_localdev"
     static let secretKey = "sk_test_localdev_only"
+    /// The access point the device is connected to, sent as `radio.wifi[0]` (`connected: true`).
+    static let interopAccessPoint = CurrentWiFiNetwork(ssid: "GeoVerify-Interop", bssid: "00:00:5e:00:53:10")
 
     /// Fixes taken "just now", at collection time (the backend checks freshness against its own clock).
     final class LiveLocationCollector: LocationCollecting, @unchecked Sendable {
@@ -66,6 +68,9 @@ struct BackendInteropTests {
             motion: FakeMotionCollector(),
             // Like App Attest: unsupported, since a real DeviceCheck token needs hardware and Apple's servers.
             deviceCheck: DeviceCheckCollector(provider: FakeDeviceTokenProvider(supported: false)),
+            // A plausible radio environment for when the dev backend sends `radio.enabled: true`: the dev radio
+            // locator places this access point at the fixes above (the sample's :01 is about 5 km east).
+            radio: RadioCollector(provider: FakeWiFiNetworkProvider(network: Self.interopAccessPoint)),
             attestation: AppAttestProvider(service: attestService, keyStore: InMemoryKeyStore()),
             device: FakeDeviceInfo(),
             clock: .system,

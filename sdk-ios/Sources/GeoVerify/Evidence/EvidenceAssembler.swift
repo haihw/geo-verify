@@ -33,7 +33,8 @@ enum EvidenceAssembler {
         integrity: IntegrityEvidence,
         network: NetworkEvidence,
         motion: MotionEvidence,
-        deviceCheck: DeviceCheckEvidence
+        deviceCheck: DeviceCheckEvidence,
+        radio: RadioEvidence
     ) -> EvidenceDocument {
         let collectedAtMs = collectedAt.epochMilliseconds
         let duration = max(0, collectedAtMs - startedAt.epochMilliseconds)
@@ -53,7 +54,8 @@ enum EvidenceAssembler {
             integrity: integrity,
             network: network,
             motion: motion,
-            deviceCheck: deviceCheck
+            deviceCheck: deviceCheck,
+            radio: radio
         )
     }
 

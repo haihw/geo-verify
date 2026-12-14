@@ -69,7 +69,7 @@ struct OrchestratorTests {
         ))
 
         let evidence = try JSONHelpers.object(submission.evidenceBytes)
-        #expect(evidence["schema_version"] as? String == "1.1")
+        #expect(evidence["schema_version"] as? String == "1.2")
         #expect(evidence["challenge_id"] as? String == submission.challengeId)
         #expect(evidence["platform"] as? String == "ios")
         #expect((evidence["device"] as? [String: Any])?["install_id"] as? String == testInstallId)
@@ -85,8 +85,11 @@ struct OrchestratorTests {
         // The default policy does not ask for a DeviceCheck token: DCDevice is not touched.
         #expect(NSDictionary(dictionary: evidence["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
         #expect(harness.deviceToken.state.snapshot.calls == 0)
-        // Key set compatible with the iOS sample, plus the schema 1.1 `device_check` section (the shared sample
-        // may still be a 1.0 document without it).
+        // Nor does it ask for radio: NEHotspotNetwork is not touched.
+        #expect(NSDictionary(dictionary: evidence["radio"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
+        #expect(harness.wifi.state.snapshot.calls == 0)
+        // Key set compatible with the iOS sample (schema 1.2, with `radio`), plus the schema 1.1 `device_check`
+        // section, which the shared sample does not carry.
         let sample = try TestVectors.object("evidence/ios-valid.json")
         #expect(Set(evidence.keys) == Set(sample.keys).union(["device_check"]))
         #expect(Set(locationSection.keys) == Set((sample["location"] as? [String: Any] ?? [:]).keys))

@@ -21,11 +21,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# dev.json with the port swapped.
+# dev.json with the port swapped. The copy lives in $WORK, so file paths in it are made absolute
+# against backend/config/, and events stay in memory (interop runs leave no event files behind).
 node -e '
   const fs = require("node:fs");
-  const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const path = require("node:path");
+  const source = process.argv[1];
+  const abs = (p) => path.resolve(path.dirname(source), p);
+  const config = JSON.parse(fs.readFileSync(source, "utf8"));
   config.server.port = Number(process.argv[2]);
+  for (const key of ["signingKeyPath", "appleAppAttestRootCaPath", "appleRootCaG3Path", "playIntegrityServiceAccountPath"]) {
+    if (typeof config[key] === "string") config[key] = abs(config[key]);
+  }
+  config.shadowModels = (config.shadowModels ?? []).map((m) => (typeof m.path === "string" ? { path: abs(m.path) } : m));
+  config.events = { store: "memory" };
   fs.writeFileSync(process.argv[3], JSON.stringify(config));
 ' "$ROOT/backend/config/dev.json" "$PORT" "$WORK/config.json"
 

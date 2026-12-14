@@ -67,6 +67,7 @@ Both SDKs use the module split of AGENT.md §4. Only the `Public` API is exporte
 | Device Integrity | Jailbreak files, sandbox write, injected dylibs, debugger, simulator | su/Magisk, build props, emulator, Frida maps, Xposed, debugger |
 | Attestation | App Attest (`DCAppAttestService`) | Play Integrity Standard API |
 | Network | `NWPathMonitor`, system proxy/VPN heuristics | `ConnectivityManager`, `TelephonyManager.networkCountryIso` |
+| Radio (when the backend asks) | `NEHotspotNetwork.fetchCurrent`: the connected access point's BSSID | Cached `WifiManager` scan results, `TelephonyManager` cell info |
 | Sensor | `CMMotionManager` aggregates | `SensorManager` aggregates |
 | Anti-Spoofing | Local anomaly detector (`fix_jump`, …) | same |
 | Evidence | Codable model, single serialisation | Internal JSON writer |
@@ -83,7 +84,7 @@ Every collector sits behind an interface so the orchestrator is unit-tested with
 | `src/evidence/` | Schema 1.x validator → internal model |
 | `src/attestation/apple/` | App Attest attestation + assertion verification, key store |
 | `src/attestation/google/` | Play Integrity verdict evaluation, Google API decoder |
-| `src/network/` | IP intelligence provider interface + static CIDR table |
+| `src/network/` | IP intelligence provider interface + static CIDR table; radio locator interface (static table, Google Geolocation API) |
 | `src/history/` | Recent verified locations per install |
 | `src/risk/` | Policies, rules, engine, shadow models |
 | `src/verification/` | The pipeline and the verification record store |
@@ -108,6 +109,7 @@ must stay atomic, because they are the replay boundary.
 | Repackaged / modified app | App Attest (genuine app only), Play `PLAY_RECOGNIZED` + signing cert; unattested results capped at `SUSPICIOUS`; an install or account that attested before and stops is a downgrade | A tenant that sets `unattested: allow` accepts unattested `VERIFIED` results ([T1](threat-model.md#t1-attestation-downgrade-at-standard-verified)) |
 | Runtime hooking (Frida, Xposed, Substrate) | Hooking indicators; attestation still binds the evidence hash | A hooked genuine app can still feed fake coordinates into genuine attestation: attestation ≠ location truth |
 | VPN / proxy to fake network location | IP intel anonymizer + IP/GPS correlation | Residential proxies near the spoofed location |
+| Spoofed GPS with the mock flag hidden (rooted device, hooked location API) | Visible Wi-Fi/cells located by the backend vs. the fix (`radio.location_mismatch`) | Forged or relayed radio environment; stale locator data ([T16](threat-model.md#t16-forged-or-replayed-radio-environment-design)) |
 | Teleporting between requests | Server-timed impossible-travel, per install and per customer account (`subject`) | Without a `subject`, a new install ID starts with no history ([T5](threat-model.md#t5-history-keyed-on-a-client-chosen-install-id-verified)) |
 | Forging the decision | Ed25519-signed token, verified by the customer backend | — |
 | Using someone else's decision (token transplant, relay) | Short token TTL, single-use `jti`; `ctx`/`subj` claims bind the token to the customer's session and account | Only if the customer backend checks `ctx` and `subj`; a colluder physically at the location can still answer for someone else ([T3](threat-model.md#t3-no-binding-to-the-customers-user-session-or-action-verified)) |

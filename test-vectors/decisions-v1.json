@@ -1,5 +1,5 @@
 {
-  "description": "Expected backend decisions for the sample evidence in evidence/. 'context' is what the backend knows besides the evidence: server time, the verified attestation outcome, IP intelligence for the connection, this device's previous verified locations, whether this install or account attested before (previously_attested), and any tenant policy_overrides (backend config names). Consumed by backend/test/decision-vectors.test.ts. reasons_exact compares the full public reason list; reasons_include only requires those codes.",
+  "description": "Expected backend decisions for the sample evidence in evidence/. 'context' is what the backend knows besides the evidence: server time, the verified attestation outcome, IP intelligence for the connection, this device's previous verified locations, the radio locator's estimate for the visible Wi-Fi and cells (radio; max_age_ms is the age of the oldest scan result used), whether this install or account attested before (previously_attested), and any tenant policy_overrides (backend config names). Consumed by backend/test/decision-vectors.test.ts. reasons_exact compares the full public reason list; reasons_include only requires those codes.",
   "cases": [
     {
       "name": "ios_valid_attested",
@@ -184,6 +184,31 @@
       "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
         "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device", "play": { "play_protect": "MEDIUM_RISK", "licensing": "UNLICENSED" } }, "ip_intel": null },
       "expected": { "decision": "VERIFIED", "reasons_exact": [] }
+    },
+    {
+      "name": "visible_wifi_agrees_with_gps_is_verified",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device" }, "ip_intel": null,
+        "radio": { "latitude": 21.02845, "longitude": 105.8541, "accuracy_m": 40, "source": "wifi", "matched_wifi": 3, "matched_cells": 1, "max_age_ms": 2100 } },
+      "expected": { "decision": "VERIFIED", "reasons_exact": [] }
+    },
+    {
+      "name": "gps_hanoi_visible_wifi_singapore_is_suspicious_not_rejected",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device" }, "ip_intel": null,
+        "radio": { "latitude": 1.2903, "longitude": 103.8519, "accuracy_m": 40, "source": "wifi", "matched_wifi": 3, "matched_cells": 0, "max_age_ms": 2100 } },
+      "expected": { "decision": "SUSPICIOUS", "reasons_exact": ["NETWORK_LOCATION_MISMATCH"] }
+    },
+    {
+      "name": "gps_hanoi_wifi_and_ip_singapore_with_vpn_is_still_only_suspicious",
+      "evidence": "evidence/android-valid.json",
+      "context": { "verification_level": "standard", "server_now_ms": 1795700003000,
+        "attestation": { "status": "valid", "provider": "play_integrity", "device_integrity": "device" },
+        "ip_intel": { "country": "SG", "latitude": 1.29, "longitude": 103.85, "accuracy_radius_km": 20, "anonymizer": "vpn" },
+        "radio": { "latitude": 1.2903, "longitude": 103.8519, "accuracy_m": 40, "source": "wifi", "matched_wifi": 3, "matched_cells": 0, "max_age_ms": 2100 } },
+      "expected": { "decision": "SUSPICIOUS", "reasons_include": ["NETWORK_LOCATION_MISMATCH", "ANONYMIZING_NETWORK"] }
     }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.2",
   "challenge_id": "chl_TESTVECTOR000000000002",
   "platform": "android",
   "sdk": { "name": "geoverify-android", "version": "0.1.0" },
@@ -19,5 +19,17 @@
   },
   "integrity": { "status": "collected", "indicators": [] },
   "network": { "status": "collected", "connection_type": "cellular", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": "vn" },
-  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.79, "accel_magnitude_stddev": 0.18, "gyro_magnitude_mean": 0.03, "gyro_magnitude_stddev": 0.012 }
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.79, "accel_magnitude_stddev": 0.18, "gyro_magnitude_mean": 0.03, "gyro_magnitude_stddev": 0.012 },
+  "radio": {
+    "status": "collected",
+    "wifi": [
+      { "bssid": "00:00:5e:00:53:01", "rssi_dbm": -52, "frequency_mhz": 5180, "connected": false, "age_ms": 2100 },
+      { "bssid": "00:00:5e:00:53:02", "rssi_dbm": -67, "frequency_mhz": 2437, "connected": false, "age_ms": 2100 },
+      { "bssid": "00:00:5e:00:53:03", "rssi_dbm": -81, "frequency_mhz": 2462, "connected": false, "age_ms": 2100 }
+    ],
+    "cells": [
+      { "type": "lte", "mcc": "452", "mnc": "04", "area_code": 12501, "cell_id": 26918913, "pci": 278, "signal_dbm": -97, "timing_advance": 4, "registered": true, "age_ms": 900 },
+      { "type": "lte", "mcc": null, "mnc": null, "area_code": null, "cell_id": null, "pci": 131, "signal_dbm": -106, "timing_advance": null, "registered": false, "age_ms": 900 }
+    ]
+  }
 }

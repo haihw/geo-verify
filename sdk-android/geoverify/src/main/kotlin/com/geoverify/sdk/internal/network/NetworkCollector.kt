@@ -9,8 +9,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * What the platform reports about the current network. Deliberately excludes identifiers: no SSID/BSSID, no
- * cell IDs and no IP addresses are read (protocol §6, AGENT.md §13). The backend uses the connection's source
- * address for IP intelligence.
+ * cell IDs and no IP addresses are read here (protocol §6, AGENT.md §13). The backend uses the connection's source
+ * address for IP intelligence. BSSIDs and cell identities are read only by [RadioCollector], when the challenge
+ * policy asks for them (protocol §6.4).
  */
 internal data class NetworkSnapshot(
     /** False when there is no active (default) network. */

@@ -9,6 +9,8 @@ struct VerificationDependencies: Sendable {
     var motion: any MotionCollecting
     /// DeviceCheck device token (`device_check` section), collected only when the challenge policy asks for it.
     var deviceCheck: DeviceCheckCollector
+    /// Nearby Wi-Fi access points (`radio` section), collected only when the challenge policy asks for it.
+    var radio: RadioCollector
     var attestation: any AttestationProviding
     var device: any DeviceInfoProviding
     var clock: GeoClock
@@ -32,6 +34,7 @@ struct DependencyFactory: Sendable {
             network: LiveNetworkCollector(),
             motion: SensorMotionCollector.live(clock: clock),
             deviceCheck: DeviceCheckCollector(provider: DeviceCheckDeviceTokenProvider()),
+            radio: RadioCollector(provider: HotspotNetworkProvider()),
             attestation: AppAttestProvider(
                 service: DeviceCheckAppAttestService(),
                 keyStore: KeychainAttestationKeyStore(scope: configuration.storageScope)

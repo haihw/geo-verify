@@ -5,8 +5,9 @@ import Network
 /// Device-side network heuristics (protocol §6 `network`).
 ///
 /// Collected: connection type, a VPN heuristic, and whether a proxy is configured.
-/// **Not** collected: public IP (the backend uses the connection's source address), Wi-Fi SSID/BSSID,
-/// cell identifiers. `carrier_country_iso` is always `null` on iOS.
+/// **Not** collected here: public IP (the backend uses the connection's source address), Wi-Fi SSID/BSSID,
+/// cell identifiers. `carrier_country_iso` is always `null` on iOS. The connected access point's BSSID is sent in
+/// the separate `radio` section (`RadioCollector`), only when the policy asks for it; SSIDs are never sent.
 protocol NetworkCollecting: Sendable {
     func collect() async -> NetworkEvidence
 }

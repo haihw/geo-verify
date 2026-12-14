@@ -47,11 +47,15 @@ dependencies {
     testImplementation(libs.junit)
 }
 
-// Shared cross-platform fixtures live in the repository's test-vectors/ directory, next to sdk-android/.
+// Shared cross-platform fixtures live in the repository's test-vectors/ directory, next to sdk-android/, and the
+// evidence JSON Schema in schema/ (tests validate the evidence the SDK produces against it).
 val testVectorsDir: File = rootProject.layout.projectDirectory.dir("../test-vectors").asFile.canonicalFile
+val evidenceSchemaFile: File = rootProject.layout.projectDirectory.file("../schema/evidence-v1.schema.json").asFile.canonicalFile
 tasks.withType<Test>().configureEach {
     inputs.dir(testVectorsDir).withPropertyName("testVectors").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("geoverify.testVectorsDir", testVectorsDir.absolutePath)
+    inputs.file(evidenceSchemaFile).withPropertyName("evidenceSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("geoverify.evidenceSchema", evidenceSchemaFile.absolutePath)
     // Opt-in backend interop tests (BackendInteropTest): ../scripts/interop.sh sets GEOVERIFY_BACKEND_URL.
     val backendUrl = providers.environmentVariable("GEOVERIFY_BACKEND_URL").orElse("").get()
     inputs.property("geoverifyBackendUrl", backendUrl)

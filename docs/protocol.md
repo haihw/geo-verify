@@ -132,7 +132,8 @@ Headers: `X-GeoVerify-Client-Key`.
     "motion":   { "enabled": true, "window_ms": 1000, "sample_rate_hz": 50 },
     "network":  { "enabled": true },
     "integrity_checks": { "enabled": true },
-    "device_check": { "enabled": false }
+    "device_check": { "enabled": false },
+    "radio": { "enabled": true, "max_wifi": 20, "max_cells": 8 }
   }
 }
 ```
@@ -144,6 +145,11 @@ Headers: `X-GeoVerify-Client-Key`.
 - `policy.device_check` (added with schema 1.1): `true` only for iOS apps whose tenant configuration
   opts into DeviceCheck device flags. The SDK then adds a `device_check` section to the evidence
   (§6.3). Absent or malformed means disabled; Android ignores it.
+- `policy.radio` (added with schema 1.2): when `enabled` is `true`, the SDK adds a `radio` section
+  with nearby Wi-Fi access points and cell towers (§6.4), at most `max_wifi` (1–50) and
+  `max_cells` (1–16) of each. The backend enables it only when it can use it (a radio locator is
+  configured, docs/backend.md) and the tenant's policy does not turn it off. Absent or malformed
+  means disabled, and the SDK then sends `"radio": { "status": "not_requested" }`.
 - A challenge is **single use** and expires after `expires_at_ms` (server clock, default 120 s).
 - Errors: `400 invalid_request`, `400 context_required` (the tenant has `requireContext` and the
   verification challenge has no `context`; the SDKs report `CONFIGURATION_INVALID`),
@@ -175,14 +181,14 @@ The backend verifies, per Apple's documentation:
 `400 attestation_invalid` → the SDK discards the key and generates a new one next time.
 The challenge is consumed whatever the outcome.
 
-## 6. Evidence document (schema 1.1)
+## 6. Evidence document (schema 1.2)
 
 Formal definition: [`schema/evidence-v1.schema.json`](../schema/evidence-v1.schema.json).
 Samples: `test-vectors/evidence/`.
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.2",
   "challenge_id": "chl_…",
   "platform": "ios",
   "sdk": { "name": "geoverify-ios", "version": "0.1.0" },
@@ -220,13 +226,19 @@ Samples: `test-vectors/evidence/`.
     "status": "collected", "window_ms": 1000, "sample_count": 50,
     "accel_magnitude_mean": 9.807, "accel_magnitude_stddev": 0.021,
     "gyro_magnitude_mean": 0.004, "gyro_magnitude_stddev": 0.002
+  },
+  "device_check": { "status": "not_requested" },
+  "radio": {
+    "status": "collected",
+    "wifi": [ { "bssid": "00:00:5e:00:53:01", "rssi_dbm": null, "frequency_mhz": null, "connected": true, "age_ms": null } ],
+    "cells": []
   }
 }
 ```
 
 ### Section status
 
-Every evidence section (`location`, `integrity`, `network`, `motion`, `device_check`) has a
+Every evidence section (`location`, `integrity`, `network`, `motion`, `device_check`, `radio`) has a
 `status`:
 
 | `status` | Meaning |
@@ -265,8 +277,10 @@ negative evidence**: the risk engine never treats missing data as manipulation.
 | `motion.*` | numbers | Aggregates only (no raw samples): magnitude mean and standard deviation of accelerometer (m/s², gravity included) and gyroscope (rad/s) |
 
 **No public IP from the client.** The backend uses the connection's source address
-(behind configured trusted proxies only). Wi-Fi SSIDs/BSSIDs, cell IDs and raw
-sensor streams are **not collected** in v1 (privacy, §13 of AGENT.md).
+(behind configured trusted proxies only). Wi-Fi BSSIDs and cell identities are collected only
+when the challenge policy asks for them (§6.4), to check the location against the radio
+environment; Wi-Fi network names (SSIDs) and raw sensor streams are never collected (privacy,
+§13 of AGENT.md).
 
 ### 6.1 Local anomaly codes
 
@@ -301,8 +315,8 @@ integrity signal.
 
 ### 6.3 DeviceCheck token (schema 1.1, iOS)
 
-Schema 1.1 adds one optional top-level section. The iOS SDK emits `"schema_version": "1.1"`; the
-Android SDK still emits `1.0`, and the backend accepts both (§11).
+Schema 1.1 adds one optional top-level section. Both SDKs now emit schema 1.2 (§6.4), which
+includes it; the backend accepts every 1.x document (§11).
 
 ```json
 "device_check": { "status": "collected", "token": "<DCDevice.current.generateToken(), standard base64>" }
@@ -317,6 +331,67 @@ Android SDK still emits `1.0`, and the backend accepts both (§11).
   bytes, so the request hash and the App Attest assertion cover it like everything else.
 - A `collected` section without a token, or a token that is not base64 (≤ 16384 characters), is
   `MALFORMED_EVIDENCE`. A missing token is never negative evidence.
+
+### 6.4 Radio environment (schema 1.2)
+
+The Wi-Fi access points and cell towers the device can see. Their known positions are an
+independent estimate of where the device is, which the backend compares with the GPS fix
+(rule `radio.location_mismatch`, docs/risk-engine.md). Sent only when the challenge policy enables
+`radio` (§4); both SDKs emit `"schema_version": "1.2"` and always include the section, as
+`not_requested` when the policy does not ask for it.
+
+```json
+"radio": {
+  "status": "collected",
+  "wifi": [
+    { "bssid": "00:00:5e:00:53:01", "rssi_dbm": -52, "frequency_mhz": 5180, "connected": false, "age_ms": 2100 }
+  ],
+  "cells": [
+    { "type": "lte", "mcc": "452", "mnc": "04", "area_code": 12501, "cell_id": 26918913, "pci": 278,
+      "signal_dbm": -97, "timing_advance": 4, "registered": true, "age_ms": 900 }
+  ]
+}
+"radio": { "status": "unavailable", "reason": "permission_denied" }
+"radio": { "status": "not_requested" }
+```
+
+| Path | Type | Notes |
+|---|---|---|
+| `wifi[]` | 0–50 items, connected first, then strongest first | Empty: none visible (or, on iOS, not on Wi-Fi). Never negative evidence |
+| `…bssid` | `^[0-9a-f]{2}(:[0-9a-f]{2}){5}$` | Lowercase, two digits per octet (iOS can report `a:2b:…`; the SDK pads it) |
+| `…rssi_dbm` | integer −127…0 or null | iOS: null |
+| `…frequency_mhz` | integer 2000–8000 or null | iOS: null |
+| `…connected` | bool | The access point the device is associated with |
+| `…age_ms` | integer ≥ 0 or null | Age of the scan result at `collected_at_ms` (Android `ScanResult.timestamp`); iOS null |
+| `cells[]` | 0–16 items, registered first, then strongest first | Always empty on iOS (no API exposes cell identity) |
+| `…type` | `gsm` · `wcdma` · `tdscdma` · `lte` · `nr` | CDMA cells are not reported |
+| `…mcc`, `mnc` | strings `^[0-9]{3}$`, `^[0-9]{2,3}$`, or null | Kept as strings: MNC `04` and `004` differ |
+| `…area_code` | integer 0–16777215 or null | LAC (GSM, WCDMA, TD-SCDMA) or TAC (LTE, NR) |
+| `…cell_id` | integer 0–68719476735 or null | CID, UTRAN CI, LTE ECI or NR NCI. Neighbour cells often have only `pci` |
+| `…pci` | integer 0–1007 or null | Physical cell ID (LTE, NR) or PSC (WCDMA) |
+| `…signal_dbm` | integer −160…0 or null | |
+| `…timing_advance` | integer 0–4000 or null | |
+| `…registered` | bool | The serving cell |
+| `…age_ms` | integer ≥ 0 or null | Age of the cell info at `collected_at_ms` |
+
+Android values the platform reports as unavailable (`CellInfo.UNAVAILABLE`) are null.
+
+**What the SDKs collect, and what they leave out:**
+
+- **Android:** the system's cached Wi-Fi scan results (`WifiManager.getScanResults()`; the SDK
+  never starts a scan) plus the connected access point, and `TelephonyManager` cell info (fresh
+  via `requestCellInfoUpdate` on API 29+, bounded to 1.5 s, else `getAllCellInfo()`). Both need
+  `ACCESS_FINE_LOCATION`, granted by the app (`permission_denied` otherwise), and location
+  services on (`services_disabled`). The SDK declares `ACCESS_WIFI_STATE`.
+- **iOS:** the connected access point only (`NEHotspotNetwork.fetchCurrent`), which needs precise
+  location and the app's *Access Wi-Fi Information* entitlement. Without either, `wifi` is empty.
+- **Never sent:** network names (SSIDs). **Left out:** access points whose SSID ends in `_nomap`
+  (the owner's opt-out from location databases), locally administered or multicast BSSIDs
+  (randomized addresses and phone hotspots, which move: first octet `& 0x03 ≠ 0`), and the
+  placeholder `02:00:00:00:00:00`.
+- The whole collection is bounded to 2 s (`timeout`). Errors give `unavailable` / `error`.
+
+The backend never stores BSSIDs or cell identities as sent: see docs/privacy.md.
 
 ## 7. `POST /v1/verifications`
 

@@ -30,6 +30,7 @@ import com.geoverify.sdk.testing.FakeIntegrityCollector
 import com.geoverify.sdk.testing.FakeLocationAccess
 import com.geoverify.sdk.testing.FakeMotionCollector
 import com.geoverify.sdk.testing.FakeNetworkCollector
+import com.geoverify.sdk.testing.FakeRadioCollector
 import com.geoverify.sdk.testing.RecordingBackoff
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,8 @@ import java.util.UUID
  *
  * Opt-in: skipped unless `-Dgeoverify.backendUrl` is set (`scripts/interop.sh` starts a backend with
  * `backend/config/dev.json` and sets it). Only the platform collectors are fakes: there is no GPS, Play
- * Integrity or sensor on the JVM.
+ * Integrity, sensor or radio on the JVM. The fake radio reports the shared sample's environment (three access
+ * points, two LTE cells), so the cases keep working when the backend's policy enables `radio`.
  */
 class BackendInteropTest {
 
@@ -117,6 +119,8 @@ class BackendInteropTest {
             integrityCollector = FakeIntegrityCollector(integrity),
             networkCollector = FakeNetworkCollector(),
             motionCollector = FakeMotionCollector(),
+            // The sample's radio environment, seen just now: plausible whether or not the backend enables `radio`.
+            radioCollector = FakeRadioCollector(WallClock),
             attestation = NoAttestation,
             transport = HttpUrlConnectionTransport(Dispatchers.IO),
             installIdStore = { installId },

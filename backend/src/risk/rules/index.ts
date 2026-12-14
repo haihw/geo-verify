@@ -12,6 +12,7 @@ import {
 } from './location.ts';
 import { flatSensorSignal, stationaryWhileMoving } from './movement.ts';
 import { anonymizingNetwork, ipLocationMismatch, timezoneMismatch } from './network.ts';
+import { radioLocationMismatch } from './radio.ts';
 
 /**
  * Default rule set. Order matters only as the tie-breaker when two signals have the same weight,
@@ -23,7 +24,7 @@ export const DEFAULT_RULES: readonly Rule[] = [
   locationUnavailable, locationSimulated, locationStale, locationAccuracy, locationTeleport,
   locationTimeRegression, locationFutureFix, locationDuplicateFixes, locationImplausibleValues,
   rootOrJailbreak, emulator, hooking, debuggerAttached, appTampering,
-  ipLocationMismatch, anonymizingNetwork, timezoneMismatch,
+  radioLocationMismatch, ipLocationMismatch, anonymizingNetwork, timezoneMismatch,
   clockSkew, fixAgeMismatch,
   flatSensorSignal, stationaryWhileMoving,
   impossibleTravel, deviceFlagged,

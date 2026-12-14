@@ -15,6 +15,7 @@ import { InMemoryEventStore, JsonlEventStore, noEventStore, type EventStore } fr
 import { InMemoryAttestedStore } from './history/attested.ts';
 import { InMemoryHistoryStore } from './history/store.ts';
 import { noIpIntel, StaticIpIntelProvider, type IpIntelProvider } from './network/ip-intel.ts';
+import { GoogleRadioLocator, noRadioLocator, StaticRadioLocator, type RadioLocator } from './network/radio.ts';
 import { jsonLogger, type Logger } from './observability/log.ts';
 import { Metrics } from './observability/metrics.ts';
 import { TokenBucketLimiter } from './ratelimit/token-bucket.ts';
@@ -48,6 +49,7 @@ export interface Services {
   events: EventStore;
   outcomeService: OutcomeService;
   shadowModels: ShadowModel[];
+  radioLocator: RadioLocator;
   limits: {
     challengesPerIp: TokenBucketLimiter;
     /** null: the tenant-wide valve is off (`challengesPerMinutePerClientKey: 0`). */
@@ -66,6 +68,7 @@ export interface ServiceOverrides {
   logger?: Logger;
   signer?: DecisionSigner;
   ipIntel?: IpIntelProvider;
+  radioLocator?: RadioLocator;
   appleRootCa?: X509Certificate | null;
   playIntegrity?: PlayIntegrityDecoder | null;
   /** Apple Root CA - G3 for App Attest receipts. */
@@ -121,6 +124,7 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
   const playIntegrity = o.playIntegrity !== undefined ? o.playIntegrity
     : config.playIntegrityServiceAccountPath ? new GoogleApiPlayIntegrityDecoder(JSON.parse(readFileSync(config.playIntegrityServiceAccountPath, 'utf8'))) : null;
   const ipIntel = o.ipIntel ?? (config.ipIntel.provider === 'static' ? new StaticIpIntelProvider(config.ipIntel.ranges) : noIpIntel);
+  const radioLocator = o.radioLocator ?? buildRadioLocator(config);
   const appleRootCaG3 = o.appleRootCaG3 !== undefined ? o.appleRootCaG3
     : config.appleRootCaG3Path ? new X509Certificate(readFileSync(config.appleRootCaG3Path)) : null;
   const credentials = o.appleCredentials ?? loadAppleCredentials(config);
@@ -149,8 +153,8 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
   const attestationDeps = { clock, appAttestKeys, appleRootCa, playIntegrity, maxTokenAgeMs: config.challengeTtlMs + 60_000, riskMetric, attested };
   const verificationService = new VerificationService({
     clock, challenges: challengeStore, verifications: verificationStore, attestation: new AttestationVerifier(attestationDeps),
-    ipIntel, history, attested, engine: new RiskEngine(), signer, metrics, logger, tokenTtlSeconds: config.decisionTokenTtlSeconds, deviceCheck,
-    events, pseudonymizer, shadowModels,
+    ipIntel, radio: radioLocator, history, attested, engine: new RiskEngine(), signer, metrics, logger, tokenTtlSeconds: config.decisionTokenTtlSeconds,
+    deviceCheck, events, pseudonymizer, shadowModels,
   });
   const r = config.rateLimits;
   const limits = {
@@ -164,7 +168,11 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
 
   return {
     config, clock, logger, metrics, signer, challengeStore,
-    challengeService: new ChallengeService({ store: challengeStore, clock, ttlMs: config.challengeTtlMs, deviceCheckEnabled: (app) => deviceCheck?.enabledFor(app) ?? false }),
+    challengeService: new ChallengeService({
+      store: challengeStore, clock, ttlMs: config.challengeTtlMs, deviceCheckEnabled: (app) => deviceCheck?.enabledFor(app) ?? false,
+      radioLocatorConfigured: radioLocator.provider !== 'none',
+    }),
+    radioLocator,
     verificationStore, verificationService, appAttestKeys, attestationDeps, history, attested, riskMetric, deviceCheck, events, shadowModels, limits,
     outcomeService: new OutcomeService({ events, clock, metrics, logger }),
     sweep() {
@@ -177,4 +185,17 @@ export function createServices(config: Config, o: ServiceOverrides = {}): Servic
       for (const l of Object.values(limits)) l?.sweep(now);
     },
   };
+}
+
+function buildRadioLocator(config: Config): RadioLocator {
+  const rl = config.radioLocator;
+  switch (rl.provider) {
+    case 'static': return new StaticRadioLocator({ wifi: rl.wifi ?? [], cells: rl.cells ?? [] });
+    case 'google': return new GoogleRadioLocator({
+      apiKey: readFileSync(rl.apiKeyPath, 'utf8').trim(),
+      timeoutMs: rl.timeoutMs ?? 1500,
+      ...(rl.endpoint ? { endpoint: rl.endpoint } : {}),
+    });
+    default: return noRadioLocator;
+  }
 }

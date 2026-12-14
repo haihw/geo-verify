@@ -1,7 +1,8 @@
 import Foundation
 
-// Evidence document, schema 1.1 (protocol §6, schema/evidence-v1.schema.json). 1.1 only adds the
-// optional `device_check` section (protocol §11: a minor bump only adds optional fields).
+// Evidence document, schema 1.2 (protocol §6, schema/evidence-v1.schema.json). 1.1 added the optional
+// `device_check` section and 1.2 the optional `radio` section (protocol §11: a minor bump only adds optional
+// fields). The iOS SDK always sends both, as `not_requested` when the challenge policy leaves them off.
 //
 // Encoding rules:
 // - keys are snake_case;
@@ -291,6 +292,83 @@ extension DeviceCheckEvidence: CustomStringConvertible, CustomDebugStringConvert
     }
 }
 
+/// One Wi-Fi access point (`radio.wifi[]`, schema 1.2). Unknown values are explicit `null`.
+///
+/// On iOS only the connected access point is known, and only its BSSID: `rssi_dbm`, `frequency_mhz` and `age_ms`
+/// are always `null`. There is deliberately no SSID field: network names are never sent.
+struct WifiAccessPoint: Encodable, Sendable, Equatable {
+    /// Lowercase, two hex digits per octet (`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`).
+    var bssid: String
+    var rssiDbm: Int?
+    var frequencyMhz: Int?
+    var connected: Bool
+    var ageMs: Int64?
+
+    /// The access point the device is associated with, as `NEHotspotNetwork` reports it.
+    static func connected(bssid: String) -> WifiAccessPoint {
+        WifiAccessPoint(bssid: bssid, rssiDbm: nil, frequencyMhz: nil, connected: true, ageMs: nil)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bssid
+        case rssiDbm = "rssi_dbm"
+        case frequencyMhz = "frequency_mhz"
+        case connected
+        case ageMs = "age_ms"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bssid, forKey: .bssid)
+        try c.encode(rssiDbm, forKey: .rssiDbm)
+        try c.encode(frequencyMhz, forKey: .frequencyMhz)
+        try c.encode(connected, forKey: .connected)
+        try c.encode(ageMs, forKey: .ageMs)
+    }
+}
+
+/// `radio` (schema 1.2): the Wi-Fi access points and cell towers the device can see, which the backend compares
+/// with the GPS fix (protocol §6.4). Sent as `collected` only when the challenge policy asks for it.
+///
+/// `cells` is always empty on iOS: no public API exposes cell identity. An empty `wifi` list (not on Wi-Fi, or the
+/// app lacks the Wi-Fi information entitlement) is never negative evidence.
+struct RadioEvidence: Encodable, Sendable, Equatable {
+    /// `radio.wifi` holds at most 50 items.
+    static let maxWifiItems = 50
+
+    var status: SectionStatus
+    var reason: EvidenceReason?
+    /// Empty unless `status` is `collected`.
+    var wifi: [WifiAccessPoint] = []
+
+    static let notRequested = RadioEvidence(status: .notRequested, reason: nil)
+    static func unavailable(_ reason: EvidenceReason) -> RadioEvidence {
+        RadioEvidence(status: .unavailable, reason: reason)
+    }
+    static func collected(wifi: [WifiAccessPoint]) -> RadioEvidence {
+        RadioEvidence(status: .collected, reason: nil, wifi: Array(wifi.prefix(maxWifiItems)))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case status, reason, wifi, cells
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(status, forKey: .status)
+        switch status {
+        case .collected:
+            try c.encode(wifi, forKey: .wifi)
+            // No cell identity on iOS: always an empty list.
+            try c.encode([WifiAccessPoint](), forKey: .cells)
+        case .unavailable:
+            try c.encode(reason, forKey: .reason)
+        case .notRequested:
+            break
+        }
+    }
+}
+
 struct SDKDescriptor: Encodable, Sendable, Equatable {
     var name: String
     var version: String
@@ -352,6 +430,7 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
     var network: NetworkEvidence
     var motion: MotionEvidence
     var deviceCheck: DeviceCheckEvidence
+    var radio: RadioEvidence
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -361,6 +440,7 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
         case collectionDurationMs = "collection_duration_ms"
         case location, integrity, network, motion
         case deviceCheck = "device_check"
+        case radio
     }
 
     func encode(to encoder: Encoder) throws {
@@ -378,5 +458,6 @@ struct EvidenceDocument: Encodable, Sendable, Equatable {
         try c.encode(network, forKey: .network)
         try c.encode(motion, forKey: .motion)
         try c.encode(deviceCheck, forKey: .deviceCheck)
+        try c.encode(radio, forKey: .radio)
     }
 }

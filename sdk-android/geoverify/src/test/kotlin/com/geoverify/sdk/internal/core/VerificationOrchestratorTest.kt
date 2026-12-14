@@ -10,14 +10,23 @@ import com.geoverify.sdk.internal.attestation.AttestationPayload
 import com.geoverify.sdk.internal.attestation.AttestationUnavailableReason
 import com.geoverify.sdk.internal.attestation.RequestBinding
 import com.geoverify.sdk.internal.configuration.ConfigurationValidator
+import com.geoverify.sdk.internal.configuration.RadioPolicy
 import com.geoverify.sdk.internal.core.json.JsonObject
 import com.geoverify.sdk.internal.core.json.JsonReader
+import com.geoverify.sdk.internal.evidence.CellType
 import com.geoverify.sdk.internal.evidence.LocationPermission
 import com.geoverify.sdk.internal.evidence.UnavailableReason
 import com.geoverify.sdk.internal.location.LocationOutcome
+import com.geoverify.sdk.internal.network.DefaultRadioCollector
+import com.geoverify.sdk.internal.network.RadioCapture
+import com.geoverify.sdk.internal.network.RadioCollector
+import com.geoverify.sdk.internal.network.RawCell
+import com.geoverify.sdk.internal.network.RawWifiAp
+import com.geoverify.sdk.internal.network.WifiSnapshot
 import com.geoverify.sdk.internal.transport.GeoVerifyApi
 import com.geoverify.sdk.internal.transport.HttpRequest
 import com.geoverify.sdk.testing.CHALLENGE_ID
+import com.geoverify.sdk.testing.FakeRadioProbe
 import com.geoverify.sdk.testing.INSTALL_ID
 import com.geoverify.sdk.testing.NONCE_B64
 import com.geoverify.sdk.testing.NOW_MS
@@ -40,6 +49,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import kotlin.coroutines.cancellation.CancellationException
 
 class VerificationOrchestratorTest {
@@ -101,18 +111,19 @@ class VerificationOrchestratorTest {
         assertArrayEquals(expectedHash, env.attestation.hashes.single())
         assertEquals(JsonReader.parse("""{"provider":"play_integrity","token":"token-abc"}"""), body.obj("attestation"))
 
-        // The evidence decodes and is a schema 1.0 Android document with the same key set as the shared sample.
+        // The evidence decodes and is a schema 1.2 Android document with the same key set as the shared sample.
         val evidence = JsonReader.parse(evidenceBytes).asObject()!!
         val sample = TestVectors.json("evidence/android-valid.json")
         assertEquals(sample.members.keys, evidence.members.keys)
-        for (section in listOf("sdk", "app", "device", "location", "integrity", "network", "motion")) {
+        for (section in listOf("sdk", "app", "device", "location", "integrity", "network", "motion", "radio")) {
             assertEquals(section, sample.obj(section)!!.members.keys, evidence.obj(section)!!.members.keys)
         }
         assertEquals(
             sample.obj("location")!!.array("fixes")!!.items[0].asObject()!!.members.keys,
             evidence.obj("location")!!.array("fixes")!!.items[0].asObject()!!.members.keys,
         )
-        assertEquals("1.0", evidence.string("schema_version"))
+        assertEquals("1.2", evidence.string("schema_version"))
+        assertEquals(emptyList<String>(), TestVectors.evidenceSchema.validate(evidence))
         assertEquals(CHALLENGE_ID, evidence.string("challenge_id"))
         assertEquals("geoverify-android", evidence.obj("sdk")!!.string("name"))
         assertEquals(NOW_MS, evidence.long("collected_at_ms"))
@@ -120,6 +131,10 @@ class VerificationOrchestratorTest {
         assertEquals("precise", evidence.obj("location")!!.string("permission"))
         assertEquals(200L, evidence.obj("location")!!.array("fixes")!!.items[0].asObject()!!.long("age_ms"))
         assertEquals(420L, evidence.obj("device")!!.long("utc_offset_minutes"))
+
+        // Radio (§6.4): the policy limits reach the collector; ages are taken at collected_at_ms.
+        assertEquals(RadioPolicy(enabled = true, maxWifi = 20, maxCells = 8), env.radio.lastPolicy)
+        assertEquals(sample.obj("radio"), evidence.obj("radio"))
     }
 
     @Test
@@ -359,6 +374,101 @@ class VerificationOrchestratorTest {
         happyBackend()
         assertEquals(ResultMapper.local(VerificationReason.CONFIGURATION_INVALID), verify(timeoutMillis = 0))
         assertTrue(env.transport.requests.isEmpty())
+    }
+
+    // ---- Radio environment (§6.4) ----
+
+    private fun submittedEvidence(): JsonObject =
+        JsonReader.parse(submittedEvidenceBytes(env.transport.requestsTo(verifications).single())).asObject()!!
+
+    @Test
+    fun radioIsNotRequestedWhenThePolicyOmitsOrDisablesIt() {
+        for (radio in listOf(null, """{"enabled":false,"max_wifi":20,"max_cells":8}""", """{"enabled":true}""", "\"yes\"")) {
+            env.transport.requests.clear()
+            env.transport.always(challenges) { jsonResponse(201, challengeBody(radio = radio)) }
+            env.transport.always(verifications) { jsonResponse(200, decisionBody()) }
+            assertTrue(verify() is VerificationResult.Verified)
+            assertEquals("policy.radio = $radio", JsonReader.parse("""{"status":"not_requested"}"""), submittedEvidence().obj("radio"))
+        }
+        assertEquals("collector never asked", 0, env.radio.calls.get())
+    }
+
+    @Test
+    fun aFailingRadioCollectorDoesNotFailTheVerification() {
+        happyBackend()
+        env.radio.failure = IllegalStateException("boom")
+        assertTrue(verify() is VerificationResult.Verified)
+        assertEquals(JsonReader.parse("""{"status":"unavailable","reason":"error"}"""), submittedEvidence().obj("radio"))
+    }
+
+    @Test
+    fun aHangingRadioProbeIsBoundedAndTheVerificationCompletes() {
+        happyBackend()
+        val release = CountDownLatch(1)
+        try {
+            val probe = FakeRadioProbe(wifi = { release.await(); WifiSnapshot(emptyList(), null) }, fresh = { awaitCancellation() })
+            env.radioCollector = DefaultRadioCollector(probe, env.locationAccess, env.clock, Dispatchers.IO, timeoutMs = 300)
+            val started = System.nanoTime()
+            assertTrue(verify() is VerificationResult.Verified)
+            assertTrue("bounded by the radio timeout", (System.nanoTime() - started) / 1_000_000 < 5_000)
+            val evidence = submittedEvidence()
+            assertEquals(JsonReader.parse("""{"status":"unavailable","reason":"timeout"}"""), evidence.obj("radio"))
+            assertEquals("collected", evidence.obj("location")!!.string("status"))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun approximateLocationGivesRadioPermissionDeniedWithoutTouchingTheRadio() {
+        happyBackend()
+        env.locationAccess.permission = LocationPermission.APPROXIMATE
+        val probe = FakeRadioProbe(wifi = { error("must not be read") }, cached = { error("must not be read") })
+        env.radioCollector = DefaultRadioCollector(probe, env.locationAccess, env.clock, Dispatchers.IO)
+        verify()
+        assertEquals(JsonReader.parse("""{"status":"unavailable","reason":"permission_denied"}"""), submittedEvidence().obj("radio"))
+        assertEquals(0, probe.cachedCalls.get() + probe.freshCalls.get())
+    }
+
+    @Test
+    fun realCollectorOutputIsSchemaValidAndAgedAtCollectionTime() {
+        happyBackend()
+        // Scan results 3 s old and cell info 1 s old when read; collection ends 2 s after the radio was read.
+        val readAt = env.clock.elapsedNanos
+        val probe = FakeRadioProbe(
+            wifi = {
+                WifiSnapshot(
+                    listOf(RawWifiAp("00:11:22:33:44:55", "Corp", -60, 2412, (readAt - 3_000_000_000L) / 1_000)),
+                    RawWifiAp("00:11:22:33:44:66", "\"Home\"", -40, 5240, null),
+                )
+            },
+            cached = {
+                listOf(
+                    RawCell(
+                        CellType.LTE, "452", "04", 12501, 26918913L, 278, -97, 4, true,
+                        timestampMillis = null, timestampNanos = readAt - 1_000_000_000L,
+                    ),
+                )
+            },
+        )
+        val collector = DefaultRadioCollector(probe, env.locationAccess, env.clock, Dispatchers.IO)
+        env.radioCollector = object : RadioCollector {
+            override suspend fun collect(policy: RadioPolicy): RadioCapture =
+                collector.collect(policy).also { env.clock.elapsedNanos = readAt + 2_000_000_000L }
+        }
+        verify()
+        val evidence = submittedEvidence()
+        assertEquals(emptyList<String>(), TestVectors.evidenceSchema.validate(evidence))
+        assertEquals(
+            JsonReader.parse(
+                """{"status":"collected","wifi":[
+                  {"bssid":"00:11:22:33:44:66","rssi_dbm":-40,"frequency_mhz":5240,"connected":true,"age_ms":2000},
+                  {"bssid":"00:11:22:33:44:55","rssi_dbm":-60,"frequency_mhz":2412,"connected":false,"age_ms":5000}],
+                  "cells":[{"type":"lte","mcc":"452","mnc":"04","area_code":12501,"cell_id":26918913,"pci":278,
+                  "signal_dbm":-97,"timing_advance":4,"registered":true,"age_ms":3000}]}""",
+            ),
+            evidence.obj("radio"),
+        )
     }
 
     // ---- Binding to the customer's user: context / subject ----

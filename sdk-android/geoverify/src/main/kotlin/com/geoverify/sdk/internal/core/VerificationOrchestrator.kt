@@ -23,6 +23,8 @@ import com.geoverify.sdk.internal.evidence.SectionStatus
 import com.geoverify.sdk.internal.evidence.UnavailableReason
 import com.geoverify.sdk.internal.location.FixMapper
 import com.geoverify.sdk.internal.location.LocationOutcome
+import com.geoverify.sdk.internal.network.RadioCapture
+import com.geoverify.sdk.internal.network.RadioEvidenceMapper
 import com.geoverify.sdk.internal.transport.ApiResult
 import com.geoverify.sdk.internal.transport.Challenge
 import com.geoverify.sdk.internal.transport.ChallengeRequest
@@ -41,7 +43,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 2. `POST /v1/challenges` (bounded retries), carrying the caller's `context` / `subject` when set. A restart
  *    after `CHALLENGE_EXPIRED` sends the same values; the first (rejected) decision is discarded, so the app
  *    still receives a single token for that context.
- * 3. Collect location, integrity, network and motion evidence **concurrently**, per the challenge `policy`.
+ * 3. Collect location, integrity, network, motion and radio evidence **concurrently**, per the challenge `policy`.
  * 4. Serialise the evidence **once**; compute `request_hash` over those bytes (§3).
  * 5. Attestation bound to `request_hash` (unless the policy disables it).
  * 6. `POST /v1/verifications` with the identical body on every retry; map the decision.
@@ -130,10 +132,16 @@ internal class VerificationOrchestrator(
             if (!policy.motion.enabled) MotionSection.NOT_REQUESTED
             else catchingFailures({ MotionSection.unavailable(UnavailableReason.ERROR) }) { deps.motionCollector.collect(policy.motion) }
         }
+        val radio = async {
+            // The collector bounds itself (2 s) and never throws; the guard only keeps a faulty one from failing the flow.
+            if (!policy.radio.enabled) RadioCapture.NotRequested
+            else catchingFailures({ RadioCapture.Unavailable(UnavailableReason.ERROR) }) { deps.radioCollector.collect(policy.radio) }
+        }
         val locationOutcome = location.await()
         val integritySection = integrity.await()
         val networkSection = network.await()
         val motionSection = motion.await()
+        val radioCapture = radio.await()
 
         val endNanos = clock.elapsedRealtimeNanos()
         val collectedAt = clock.wallMillis()
@@ -151,6 +159,7 @@ internal class VerificationOrchestrator(
             integrity = integritySection,
             network = networkSection,
             motion = motionSection,
+            radio = RadioEvidenceMapper.toSection(radioCapture, endNanos), // ages at collected_at_ms, like fix ages
         )
     }
 

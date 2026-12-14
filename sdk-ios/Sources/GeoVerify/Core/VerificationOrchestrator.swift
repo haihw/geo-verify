@@ -6,8 +6,9 @@ import Foundation
 /// 2. local location services / permission check (no network call when it fails);
 /// 3. `POST /v1/challenges`, carrying the customer's `context` and `subject` when set (never on the App Attest
 ///    registration challenge);
-/// 4. evidence collection in parallel (location, integrity, network, motion, and the DeviceCheck device token
-///    when the policy asks for it) under the challenge policy, with App Attest key preparation alongside;
+/// 4. evidence collection in parallel (location, integrity, network, motion, and the DeviceCheck device token and
+///    the connected Wi-Fi access point when the policy asks for them) under the challenge policy, with App Attest
+///    key preparation alongside;
 /// 5. serialise the evidence once → `request_hash` → App Attest assertion;
 /// 6. `POST /v1/verifications` with base64url(evidence bytes), retrying the identical body;
 /// 7. map the decision; restart once on `REJECTED` + `CHALLENGE_EXPIRED`.
@@ -131,7 +132,9 @@ final class VerificationOrchestrator: Sendable {
         async let motion = deps.motion.collect(policy: policy.motion)
         // Bounded by its own short timeout and by cancellation, so it never outlives the verification.
         async let deviceCheck = deps.deviceCheck.collect(enabled: policy.deviceCheckEnabled)
-        let sections = await (location, integrity, network, motion, deviceCheck)
+        // Also bounded by its own short timeout and by cancellation. Needs precise location, read above.
+        async let radio = deps.radio.collect(policy: policy.radio, permission: authorization.evidencePermission)
+        let sections = await (location, integrity, network, motion, deviceCheck, radio)
         let collectedAt = deps.clock.now()
         try Task.checkCancellation()
 
@@ -147,7 +150,8 @@ final class VerificationOrchestrator: Sendable {
             integrity: sections.1,
             network: sections.2,
             motion: sections.3,
-            deviceCheck: sections.4
+            deviceCheck: sections.4,
+            radio: sections.5
         )
         // Serialised exactly once: these bytes are hashed and sent unchanged.
         let evidenceBytes: Data

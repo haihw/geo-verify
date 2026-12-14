@@ -1,8 +1,8 @@
 import { CHALLENGE_ID_PATTERN } from '../util/ids.ts';
 import { isObject, type JsonObject } from '../util/json.ts';
 import type {
-  ConnectionType, DeviceCheckSection, Evidence, Fix, FixProvider, IntegritySection, LocationPermission, LocationSection,
-  MotionSection, NetworkSection, SectionStatus, UnavailableReason,
+  CellTower, CellType, ConnectionType, DeviceCheckSection, Evidence, Fix, FixProvider, IntegritySection, LocationPermission,
+  LocationSection, MotionSection, NetworkSection, RadioSection, SectionStatus, UnavailableReason, WifiAccessPoint,
 } from './model.ts';
 
 /**
@@ -24,6 +24,13 @@ const SCHEMA_VERSION = /^1\.[0-9]+$/;
 const MAX_FIXES = 20;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_DEVICE_TOKEN = 16_384;
+const CELL_TYPES = ['gsm', 'wcdma', 'tdscdma', 'lte', 'nr'] as const;
+const BSSID = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+const MCC = /^[0-9]{3}$/;
+const MNC = /^[0-9]{2,3}$/;
+const MAX_WIFI = 50;
+const MAX_CELLS = 16;
+const MAX_RADIO_AGE_MS = 86_400_000;
 
 interface NumberRule { min?: number; max?: number; exclusiveMin?: number; exclusiveMax?: number; integer?: boolean }
 
@@ -116,6 +123,23 @@ class Reader {
     return [...new Set(out)];
   }
 
+  /** An array of objects; anything else is an issue. Items beyond `max` are not read. */
+  objectArray(parent: JsonObject, key: string, path: string, max: number): JsonObject[] {
+    const value = parent[key];
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) {
+      this.issues.push(`${path}: must be an array`);
+      return [];
+    }
+    if (value.length > max) this.issues.push(`${path}: more than ${max} items`);
+    const out: JsonObject[] = [];
+    value.slice(0, max).forEach((item, i) => {
+      if (isObject(item)) out.push(item);
+      else this.issues.push(`${path}[${i}]: must be an object`);
+    });
+    return out;
+  }
+
   status(section: JsonObject, path: string): { status: SectionStatus; reason: UnavailableReason | null } {
     const status = this.oneOf(section, 'status', `${path}.status`, STATUSES, null) ?? 'unavailable';
     const reason = this.oneOf<UnavailableReason>(section, 'reason', `${path}.reason`, REASONS, 'error');
@@ -163,6 +187,7 @@ export function parseEvidence(bytes: Uint8Array): ParseResult {
   const network = readNetwork(r, r.object(raw, 'network', 'network', false));
   const motion = readMotion(r, r.object(raw, 'motion', 'motion', false));
   const deviceCheck = readDeviceCheck(r, r.object(raw, 'device_check', 'device_check', false));
+  const radio = readRadio(r, r.object(raw, 'radio', 'radio', false));
 
   if (r.issues.length > 0 || !schemaVersion || !challengeId || !platform || collectedAtMs === null) {
     return { ok: false, issues: r.issues.length > 0 ? r.issues : ['evidence: incomplete'] };
@@ -171,7 +196,7 @@ export function parseEvidence(bytes: Uint8Array): ParseResult {
     ok: true,
     evidence: {
       schemaVersion, challengeId, platform, sdk, app, device,
-      collectedAtMs, collectionDurationMs, location, integrity, network, motion, deviceCheck,
+      collectedAtMs, collectionDurationMs, location, integrity, network, motion, deviceCheck, radio,
     },
   };
 }
@@ -271,4 +296,41 @@ function readDeviceCheck(r: Reader, obj: JsonObject | null): DeviceCheckSection 
   if (status !== 'collected') return { status, reason, token: null };
   const token = r.string(obj, 'token', 'device_check.token', { required: true, max: MAX_DEVICE_TOKEN, pattern: BASE64 });
   return { status, reason, token: token && token.length <= MAX_DEVICE_TOKEN && BASE64.test(token) ? token : null };
+}
+
+function readRadio(r: Reader, obj: JsonObject | null): RadioSection {
+  if (!obj) return { status: 'not_requested', reason: null, wifi: [], cells: [] };
+  const { status, reason } = r.status(obj, 'radio');
+  if (status !== 'collected') return { status, reason, wifi: [], cells: [] };
+  const wifi = r.objectArray(obj, 'wifi', 'radio.wifi', MAX_WIFI).map((ap, i): WifiAccessPoint | null => {
+    const path = `radio.wifi[${i}]`;
+    const bssid = r.string(ap, 'bssid', `${path}.bssid`, { required: true, max: 17, pattern: BSSID });
+    const out = {
+      bssid: bssid ?? '',
+      rssiDbm: r.number(ap, 'rssi_dbm', `${path}.rssi_dbm`, false, { min: -127, max: 0, integer: true }),
+      frequencyMhz: r.number(ap, 'frequency_mhz', `${path}.frequency_mhz`, false, { min: 2000, max: 8000, integer: true }),
+      connected: r.boolean(ap, 'connected', `${path}.connected`),
+      ageMs: r.number(ap, 'age_ms', `${path}.age_ms`, false, { min: 0, max: MAX_RADIO_AGE_MS, integer: true }),
+    };
+    return bssid && BSSID.test(bssid) ? out : null;
+  });
+  const cells = r.objectArray(obj, 'cells', 'radio.cells', MAX_CELLS).map((c, i): CellTower | null => {
+    const path = `radio.cells[${i}]`;
+    const type = r.oneOf<CellType>(c, 'type', `${path}.type`, CELL_TYPES, null);
+    const out = {
+      type: type ?? 'lte',
+      mcc: r.string(c, 'mcc', `${path}.mcc`, { required: false, max: 3, pattern: MCC }),
+      mnc: r.string(c, 'mnc', `${path}.mnc`, { required: false, max: 3, pattern: MNC }),
+      areaCode: r.number(c, 'area_code', `${path}.area_code`, false, { min: 0, max: 16_777_215, integer: true }),
+      cellId: r.number(c, 'cell_id', `${path}.cell_id`, false, { min: 0, max: 68_719_476_735, integer: true }),
+      pci: r.number(c, 'pci', `${path}.pci`, false, { min: 0, max: 1007, integer: true }),
+      signalDbm: r.number(c, 'signal_dbm', `${path}.signal_dbm`, false, { min: -160, max: 0, integer: true }),
+      timingAdvance: r.number(c, 'timing_advance', `${path}.timing_advance`, false, { min: 0, max: 4000, integer: true }),
+      registered: r.boolean(c, 'registered', `${path}.registered`),
+      ageMs: r.number(c, 'age_ms', `${path}.age_ms`, false, { min: 0, max: MAX_RADIO_AGE_MS, integer: true }),
+    };
+    return type ? out : null;
+  });
+  // Any issue above already fails the whole document; the filters only satisfy the types.
+  return { status, reason, wifi: wifi.filter((x) => x !== null), cells: cells.filter((x) => x !== null) };
 }

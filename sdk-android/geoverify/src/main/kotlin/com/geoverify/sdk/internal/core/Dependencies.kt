@@ -5,6 +5,7 @@ import com.geoverify.sdk.internal.integrity.IntegrityCollector
 import com.geoverify.sdk.internal.location.LocationAccess
 import com.geoverify.sdk.internal.location.LocationCollector
 import com.geoverify.sdk.internal.network.NetworkCollector
+import com.geoverify.sdk.internal.network.RadioCollector
 import com.geoverify.sdk.internal.sensor.MotionCollector
 import com.geoverify.sdk.internal.transport.Backoff
 import com.geoverify.sdk.internal.transport.HttpTransport
@@ -23,6 +24,7 @@ internal class Dependencies(
     val integrityCollector: IntegrityCollector,
     val networkCollector: NetworkCollector,
     val motionCollector: MotionCollector,
+    val radioCollector: RadioCollector,
     val attestation: AttestationProvider,
     val transport: HttpTransport,
     val installIdStore: InstallIdStore,

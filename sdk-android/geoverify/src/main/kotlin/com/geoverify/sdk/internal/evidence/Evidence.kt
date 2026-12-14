@@ -94,7 +94,58 @@ internal data class MotionSection(
     }
 }
 
-/** The evidence document, schema 1.0 (protocol §6, schema/evidence-v1.schema.json). */
+/** `radio.cells[].type` (protocol §6.4). CDMA cells are never reported. */
+internal enum class CellType(val wire: String) {
+    GSM("gsm"),
+    WCDMA("wcdma"),
+    TDSCDMA("tdscdma"),
+    LTE("lte"),
+    NR("nr"),
+}
+
+/** One Wi-Fi access point in `radio.wifi` (protocol §6.4). Never carries the network name (SSID). */
+internal data class WifiEvidence(
+    /** Lowercase `xx:xx:xx:xx:xx:xx`, globally administered unicast. */
+    val bssid: String,
+    /** −127…0, or null. */
+    val rssiDbm: Int?,
+    /** 2000–8000, or null. */
+    val frequencyMhz: Int?,
+    val connected: Boolean,
+    /** Age at `collected_at_ms`, 0…86 400 000, or null. */
+    val ageMs: Long?,
+)
+
+/** One cell in `radio.cells` (protocol §6.4). Every value is within the schema range or null. */
+internal data class CellEvidence(
+    val type: CellType,
+    val mcc: String?,
+    val mnc: String?,
+    val areaCode: Int?,
+    val cellId: Long?,
+    val pci: Int?,
+    val signalDbm: Int?,
+    val timingAdvance: Int?,
+    val registered: Boolean,
+    val ageMs: Long?,
+)
+
+/** `radio` (schema 1.2, protocol §6.4). Always present in the document: `not_requested` when the policy disables it. */
+internal data class RadioSection(
+    val status: SectionStatus,
+    val reason: UnavailableReason? = null,
+    /** Connected first, then strongest first; at most `policy.radio.max_wifi`. */
+    val wifi: List<WifiEvidence> = emptyList(),
+    /** Registered first, then strongest first; at most `policy.radio.max_cells`. */
+    val cells: List<CellEvidence> = emptyList(),
+) {
+    companion object {
+        val NOT_REQUESTED: RadioSection = RadioSection(SectionStatus.NOT_REQUESTED)
+        fun unavailable(reason: UnavailableReason): RadioSection = RadioSection(SectionStatus.UNAVAILABLE, reason)
+    }
+}
+
+/** The evidence document, schema 1.2 (protocol §6, schema/evidence-v1.schema.json). */
 internal data class EvidenceDocument(
     val challengeId: String,
     val appId: String,
@@ -109,6 +160,7 @@ internal data class EvidenceDocument(
     val integrity: IntegritySection,
     val network: NetworkSection,
     val motion: MotionSection,
+    val radio: RadioSection,
     val schemaVersion: String = SCHEMA_VERSION,
     val platform: String = SdkInfo.PLATFORM,
     val sdkName: String = SdkInfo.NAME,
@@ -116,6 +168,7 @@ internal data class EvidenceDocument(
     val osName: String = SdkInfo.OS_NAME,
 ) {
     companion object {
-        const val SCHEMA_VERSION: String = "1.0"
+        /** 1.2 adds the `radio` section (protocol §6.4); Android never emits the iOS-only `device_check` (1.1). */
+        const val SCHEMA_VERSION: String = "1.2"
     }
 }

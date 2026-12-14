@@ -66,6 +66,35 @@ the backend forwards to Apple to remember devices that had a hard-fraud rejectio
 across reinstalls. Apple only answers for a DeviceCheck key from the same developer team as
 the app.
 
+### Wi-Fi radio evidence (optional)
+
+When the backend's policy asks for it (`policy.radio`), the SDK adds a `radio` section with the
+Wi-Fi access point the device is connected to. The backend compares where that access point is
+known to be with the GPS fix. iOS lets an app read only the connected network
+(`NEHotspotNetwork.fetchCurrent`), so the list holds at most one access point, and `cells` is
+always empty (no iOS API exposes cell identity).
+
+- **What is sent:** the access point's BSSID (its MAC address, normalised to lowercase
+  `xx:xx:xx:xx:xx:xx`) and `connected: true`. Signal strength, frequency and age are `null` on iOS.
+- **Never sent:** the network name (SSID). The SDK reads it only to honour the owner's opt-out and
+  never puts it in the evidence or a log. Left out entirely: networks whose SSID ends in `_nomap`,
+  randomised or hotspot addresses (locally administered or multicast BSSIDs) and placeholder
+  addresses.
+- **Requirements:** precise location authorisation, and the **Access Wi-Fi Information**
+  capability (Signing & Capabilities), which adds the entitlement
+
+  ```xml
+  <key>com.apple.developer.networking.wifi-info</key>
+  <true/>
+  ```
+
+- **Without them it is never a failure.** With approximate location the section is
+  `unavailable/permission_denied`. Without the entitlement, or when the device is not on Wi-Fi,
+  iOS returns nothing and the section is `collected` with an empty list. The SDK cannot tell
+  these cases apart, and the backend never treats an empty list as negative evidence.
+- The lookup runs alongside the other collectors and is bounded to 2 s
+  (`unavailable/timeout`); cancellation and the overall timeout stop it at once.
+
 ## Initialise
 
 Call once, early, for example in `application(_:didFinishLaunchingWithOptions:)`:
@@ -219,10 +248,12 @@ backend's checks bind the verification to the user.
 | Network | Connection type, a VPN heuristic, whether a proxy is configured |
 | Motion | Accelerometer/gyroscope magnitude mean and standard deviation over a short window (no raw samples) |
 | DeviceCheck | Only when the backend's policy asks for it: a fresh DeviceCheck device token, an opaque, Apple-encrypted token the backend forwards to Apple. It is not an identifier the backend can read, and the SDK never logs it |
+| Radio | Only when the backend's policy asks for it: the BSSID of the connected Wi-Fi access point, never its SSID (see [Wi-Fi radio evidence](#wi-fi-radio-evidence-optional)) |
 | Device | Install ID (random UUID), OS name/version, model identifier, UTC offset, app ID and version |
 
-Not collected: public IP (the backend uses the connection's address), Wi-Fi SSID/BSSID,
-cell IDs, carrier, advertising or vendor identifiers, raw sensor streams. Collection policy
+Not collected: public IP (the backend uses the connection's address), Wi-Fi network names
+(SSIDs), other nearby access points, cell IDs, carrier, advertising or vendor identifiers, raw
+sensor streams. Collection policy
 (accuracy, timeouts, which collectors run) comes from the backend with each challenge, so
 operators can tighten it without an app release.
 
@@ -246,9 +277,10 @@ operators can tighten it without an app release.
 
 - **iOS Simulator**: App Attest is unsupported (`provider: none`, `unsupported`); the evidence
   carries `emulator.simulator`; filesystem jailbreak checks are skipped (the Simulator sees the
-  host Mac's filesystem); DeviceCheck is unsupported (`device_check` is `unavailable/unsupported`).
-  Use a physical device to test attestation and DeviceCheck.
-- **macOS** (test host only): motion, integrity checks and, in practice, App Attest report
+  host Mac's filesystem); DeviceCheck is unsupported (`device_check` is `unavailable/unsupported`);
+  expect an empty `radio.wifi`. Use a physical device to test attestation, DeviceCheck and the
+  Wi-Fi radio evidence.
+- **macOS** (test host only): motion, integrity checks, radio and, in practice, App Attest report
   `unsupported`.
 - `carrier_country_iso` is always `null` on iOS (there is no reliable API).
 - The App Attest key is created on first use (an extra challenge and `POST /v1/attestations/apple`).

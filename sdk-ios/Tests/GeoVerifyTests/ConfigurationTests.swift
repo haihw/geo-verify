@@ -45,6 +45,8 @@ struct ConfigurationTests {
         #expect(policy.motion == MotionPolicy(enabled: true, windowMs: 1000, sampleRateHz: 50))
         #expect(policy.networkEnabled && policy.integrityEnabled)
         #expect(!policy.deviceCheckEnabled, "DeviceCheck tokens only when the backend asks")
+        #expect(policy.radio == .disabled)
+        #expect(!policy.radio.enabled, "radio evidence only when the backend asks")
     }
 
     private func decodePolicy(_ json: String) throws -> VerificationPolicy {
@@ -113,6 +115,81 @@ struct ConfigurationTests {
         let malformed = #"{"challenge_id":"chl_x","nonce":"\#(nonce)","policy":{"attestation":"required","device_check":7}}"#
         let other = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(malformed.utf8))
         #expect(!VerificationPolicy(wire: other.policy).deviceCheckEnabled)
+        #expect(VerificationPolicy(wire: other.policy).attestation == .required)
+    }
+
+    // MARK: policy.radio (schema 1.2)
+
+    @Test("Policy: radio enabled with in-range limits is taken as is")
+    func policyRadioEnabled() throws {
+        let policy = try decodePolicy(#"{"radio":{"enabled":true,"max_wifi":20,"max_cells":8}}"#)
+        #expect(policy.radio == RadioPolicy(enabled: true, maxWifi: 20, maxCells: 8))
+        #expect(policy.radio.enabled)
+        #expect(policy.radio.maxWifi == 20)
+        #expect(policy.radio.maxCells == 8)
+        // Unknown extra keys are ignored, and radio does not affect the other sections.
+        let extra = try decodePolicy(#"{"network":{"enabled":false},"radio":{"enabled":true,"max_wifi":1,"max_cells":16,"future":"x"}}"#)
+        #expect(extra.radio == RadioPolicy(enabled: true, maxWifi: 1, maxCells: 16))
+        #expect(!extra.networkEnabled)
+        #expect(extra.integrityEnabled && !extra.deviceCheckEnabled)
+    }
+
+    @Test("Policy: radio limits are clamped to max_wifi 1–50 and max_cells 1–16", arguments: [
+        (#"{"enabled":true,"max_wifi":0,"max_cells":0}"#, 1, 1),
+        (#"{"enabled":true,"max_wifi":-5,"max_cells":-1}"#, 1, 1),
+        (#"{"enabled":true,"max_wifi":51,"max_cells":17}"#, 50, 16),
+        (#"{"enabled":true,"max_wifi":1000000000000000,"max_cells":1000000000000000}"#, 50, 16),
+        (#"{"enabled":true,"max_wifi":50,"max_cells":16}"#, 50, 16),
+        (#"{"enabled":true,"max_wifi":1,"max_cells":1}"#, 1, 1),
+        (#"{"enabled":true,"max_wifi":20.0,"max_cells":8.0}"#, 20, 8),
+    ])
+    func policyRadioClamped(radio: String, maxWifi: Int, maxCells: Int) throws {
+        let policy = try decodePolicy(#"{"radio":\#(radio)}"#)
+        #expect(policy.radio == RadioPolicy(enabled: true, maxWifi: maxWifi, maxCells: maxCells), "\(radio)")
+        #expect(policy.radio.maxWifi == maxWifi && policy.radio.maxCells == maxCells, "\(radio)")
+    }
+
+    @Test("Policy: absent, disabled or malformed radio → disabled", arguments: [
+        #"{}"#,
+        #"{"radio":null}"#,
+        #"{"radio":{}}"#,
+        #"{"radio":true}"#,
+        #"{"radio":"enabled"}"#,
+        #"{"radio":[true]}"#,
+        #"{"radio":7}"#,
+        #"{"radio":{"enabled":false,"max_wifi":20,"max_cells":8}}"#,
+        #"{"radio":{"enabled":"true","max_wifi":20,"max_cells":8}}"#,
+        #"{"radio":{"enabled":1,"max_wifi":20,"max_cells":8}}"#,
+        #"{"radio":{"enabled":null,"max_wifi":20,"max_cells":8}}"#,
+        #"{"radio":{"max_wifi":20,"max_cells":8}}"#,
+        #"{"radio":{"enabled":true}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":20}}"#,
+        #"{"radio":{"enabled":true,"max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":"20","max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":20,"max_cells":"8"}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":null,"max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":true,"max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":[20],"max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":20.4,"max_cells":8}}"#,
+        #"{"radio":{"enabled":true,"max_wifi":20,"max_cells":7.5}}"#,
+    ])
+    func policyRadioDisabled(json: String) throws {
+        let policy = try decodePolicy(json)
+        #expect(!policy.radio.enabled, "\(json)")
+        #expect(policy.radio == .disabled, "\(json)")
+        #expect(policy.networkEnabled && policy.integrityEnabled, "a bad radio object must not affect other sections")
+    }
+
+    @Test("A challenge carrying radio decodes it; a malformed one does not fail the challenge")
+    func radioInChallenge() throws {
+        let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        let enabled = #"{"challenge_id":"chl_x","nonce":"\#(nonce)","policy":{"radio":{"enabled":true,"max_wifi":20,"max_cells":8}}}"#
+        let body = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(enabled.utf8))
+        #expect(VerificationPolicy(wire: body.policy).radio == RadioPolicy(enabled: true, maxWifi: 20, maxCells: 8))
+
+        let malformed = #"{"challenge_id":"chl_x","nonce":"\#(nonce)","policy":{"attestation":"required","radio":"on"}}"#
+        let other = try JSONDecoder().decode(ChallengeResponseBody.self, from: Data(malformed.utf8))
+        #expect(VerificationPolicy(wire: other.policy).radio == .disabled)
         #expect(VerificationPolicy(wire: other.policy).attestation == .required)
     }
 

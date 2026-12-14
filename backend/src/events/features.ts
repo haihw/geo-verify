@@ -5,6 +5,7 @@ import type { AttestationOutcome } from '../attestation/types.ts';
 import type { Evidence, Fix } from '../evidence/model.ts';
 import type { HistoryEntry } from '../history/store.ts';
 import type { IpIntel } from '../network/ip-intel.ts';
+import type { LocatedRadio } from '../network/radio.ts';
 import type { Level } from '../protocol/reasons.ts';
 import { expandIpv6 } from '../ratelimit/keys.ts';
 import type { Dimension } from '../risk/context.ts';
@@ -24,6 +25,8 @@ export interface FeatureInput {
   previouslyAttested: boolean;
   selectedFix: Fix | null;
   dimensionScores: Partial<Record<Dimension, number>>;
+  /** The radio locator's estimate; absent or null when there was none. */
+  radio?: LocatedRadio | null;
 }
 
 const DIMENSIONS: readonly Dimension[] = ['freshness', 'attestation', 'location', 'device_integrity', 'network', 'clock', 'movement', 'history'];
@@ -55,6 +58,12 @@ export function extractFeatures(i: FeatureInput): Features {
   const ipKm = fix && ip?.latitude != null && ip.longitude != null ? haversineMeters(ip.latitude, ip.longitude, fix.latitude, fix.longitude) / 1000 : null;
   const carrier = e.network.carrierCountryIso?.toUpperCase() ?? null;
   const ipCountry = ip?.country?.toUpperCase() ?? null;
+  // Radio: counts, kinds and distances only. BSSIDs and cell identities never reach the event.
+  const radioSection = e.radio;
+  const radio = i.radio ?? null;
+  const serving = radioSection.cells.find((c) => c.registered === true) ?? null;
+  const radioKm = fix && radio ? haversineMeters(radio.latitude, radio.longitude, fix.latitude, fix.longitude) / 1000 : null;
+  const radioAges = [...radioSection.wifi.map((w) => w.ageMs), ...radioSection.cells.map((c) => c.ageMs)].filter((v) => v !== null);
 
   const features: Features = {
     platform: e.platform,
@@ -99,6 +108,21 @@ export function extractFeatures(i: FeatureInput): Features {
     ip_accuracy_km: num(ip?.accuracyRadiusKm),
     ip_fix_distance_km: num(ipKm),
     ip_carrier_country_match: carrier && ipCountry ? carrier === ipCountry : null,
+
+    radio_status: radioSection.status,
+    radio_reason: radioSection.reason,
+    radio_wifi_count: radioSection.wifi.length,
+    radio_wifi_connected: radioSection.status === 'collected' ? radioSection.wifi.some((w) => w.connected === true) : null,
+    radio_cell_count: radioSection.cells.length,
+    radio_serving_type: serving?.type ?? null,
+    radio_serving_mcc: serving?.mcc ?? null,
+    radio_max_age_ms: radioAges.length > 0 ? Math.max(...radioAges) : null,
+    radio_located: radio !== null,
+    radio_source: radio?.source ?? null,
+    radio_accuracy_m: num(radio?.accuracyM),
+    radio_matched_wifi: radio?.matchedWifi ?? null,
+    radio_matched_cells: radio?.matchedCells ?? null,
+    radio_fix_distance_km: num(radioKm, 2),
 
     motion_status: e.motion.status,
     motion_window_ms: e.motion.windowMs,

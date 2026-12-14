@@ -64,6 +64,7 @@ Wire formats: [protocol.md](protocol.md).
 | `rateLimits.outcomesPerMinutePerTenant` | `POST /v1/outcomes` requests per tenant per minute (default 120, up to 100 outcomes each) |
 | `rateLimits.challengesPerMinutePerClientKey` | Tenant-wide valve, shared by all of a tenant's users, so an attacker can exhaust it and lock everyone out. `0` (default) is off; if you set it, set it high and alert on the `tenant_challenge_valve_tripped` log |
 | `ipIntel` | `{ "provider": "none" }` or a static CIDR table. Plug a commercial provider in via `IpIntelProvider` |
+| `radioLocator` | Where visible Wi-Fi access points and cells are ([protocol §6.4](protocol.md#64-radio-environment-schema-12), rule `radio.location_mismatch`). `{ "provider": "none" }` (default) also stops the SDKs collecting them. `{ "provider": "static", "wifi": [{ "bssid", "latitude", "longitude", "accuracyM" }], "cells": [{ "mcc", "mnc", "areaCode", "cellId", "latitude", "longitude", "accuracyM" }] }`: your own sites (the access points in your stores, depots, offices); MCC/MNC are strings. `{ "provider": "google", "apiKeyPath": "secrets/geolocation.key", "timeoutMs": 1500 }`: the Google Geolocation API, which then receives BSSIDs and cell IDs ([privacy](privacy.md)); the key file is relative to the config. Plug another database in via `RadioLocator`. Metric `geoverify_radio_lookups_total{provider,result}`; outages count in `geoverify_dependency_failures_total{dependency="radio_locator"}` and skip the check |
 | `events.store` | `memory` (default, lost on restart), `jsonl` (one file per UTC day in `events.directory`) or `none` (no events, and `/v1/outcomes` is off). See [Data for learning](#data-for-learning) |
 | `events.directory` | For `jsonl`, relative to the config file. `config/dev.json` uses `backend/var/events` (git-ignored) |
 | `events.retentionMs` | Events and outcomes older than this are deleted (default 90 days). Cover the window in which you learn outcomes: card chargebacks can arrive up to 120 days later |
@@ -175,6 +176,7 @@ or do not require a context, in-memory stores, and an in-memory or unkeyed event
 - [ ] `playIntegrityServiceAccountPath` set; Play Integrity enabled in Play Console; `certificateSha256Digests` set to your release signing cert.
 - [ ] Replace the in-memory stores with shared ones (atomic `consume` / `advanceCounter`).
 - [ ] A real IP intelligence provider (geolocation + VPN/proxy/Tor/hosting).
+- [ ] A radio locator if you want the Wi-Fi/cell check: the `static` table for your own sites, or `google` with the key in a secret manager and Google named as a processor in your privacy notice. iOS apps add the Access Wi-Fi Information capability.
 - [ ] Rate limits sized for real traffic; a shared limiter across instances; edge rate limiting or a WAF in front.
 - [ ] `requireContext` on, and your backend checks `lvl`, `asr`, `ctx` and `subj` in every token ([protocol.md](protocol.md#decision-token)).
 - [ ] No `unattested: "allow"` override unless unattested results are acceptable for that tenant.
@@ -185,7 +187,7 @@ or do not require a context, in-memory stores, and an in-memory or unkeyed event
 
 ## Verified vs. not verified here
 
-- Verified by tests: binding vectors, schema validation, every rule, the 18 cross-platform
+- Verified by tests: binding vectors, schema validation, every rule, the 28 cross-platform
   decision vectors, challenge expiry, replay and idempotency (including concurrent
   submissions), rate limiting, IP-intel outage, decision-token signing, and the **full App
   Attest attestation + assertion path** under a test root CA built by the tests.
@@ -193,6 +195,10 @@ or do not require a context, in-memory stores, and an in-memory or unkeyed event
   variants, payload checks) under a self-built "G3" root, the risk-metric refresh scheduling,
   the DeviceCheck flag rules (anti-griefing, expiry, configured bit), and the Apple API clients
   (JWT, hosts, headers, status handling) against a fake HTTP layer.
+- Also verified by tests: the radio section's validation, the static locator, the radio rule's
+  margins and movement allowance, and the Google Geolocation client (request body, key header,
+  `considerIp: false`, 404 and error handling) against a fake HTTP layer. **Not verified against
+  Google's live API**, and the weights (45/25) are first guesses like every other weight.
 - **Not verified against real Apple/Google services.** App Attest is implemented from
   Apple's documented format and tested with self-built fixtures; run it against a real
   device before relying on it. The Play Integrity Google API client is tested with a fake

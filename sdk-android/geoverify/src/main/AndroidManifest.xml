@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The SDK declares only what it needs to talk to the verification backend and to read the network type.
+    <!-- The SDK declares only what it needs to talk to the verification backend, to read the network type and
+         to read the system's cached Wi-Fi scan results (all normal permissions, granted at install).
          Location permissions are declared and requested by the app (ACCESS_FINE_LOCATION and
-         ACCESS_COARSE_LOCATION); the SDK never shows a permission prompt. -->
+         ACCESS_COARSE_LOCATION); the SDK never shows a permission prompt. Wi-Fi and cell data are read only with
+         ACCESS_FINE_LOCATION granted, and only when the challenge policy asks for them. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
 </manifest>

@@ -16,9 +16,9 @@ the binding itself changes, which is a protocol version change).
 
 | Suite | Command | Tests |
 |---|---|---|
-| Backend | `cd backend && npm test` | 187 (protocol, schema, rules, decision vectors, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config, event store and features, outcomes API, shadow models, dataset export) |
-| iOS SDK | `swift test --package-path sdk-ios` | 159 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
-| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 135 + 6 interop (JUnit, JVM, fakes for hardware) |
+| Backend | `cd backend && npm test` | 212 (protocol, schema, rules, decision vectors, radio evidence, locators and rule, App Attest, App Attest receipts and risk metric, DeviceCheck flags, Apple API clients, Play Integrity, HTTP API, threat-model fixes, rate-limit keys, production preflight, config, event store and features, outcomes API, shadow models, dataset export) |
+| iOS SDK | `swift test --package-path sdk-ios` | 192 + 6 interop (Swift Testing, macOS host, fakes for hardware) |
+| Android SDK | `cd sdk-android && ./gradlew :geoverify:testDebugUnitTest` | 187 + 6 interop (JUnit, JVM, fakes for hardware) |
 | SDK ↔ backend interop | `scripts/interop.sh android\|ios\|all` | 6 per platform |
 
 The interop tests are skipped unless a backend URL is set. `scripts/interop.sh` starts the
@@ -70,6 +70,7 @@ sensors and network APIs, and the SDKs inside a running app (see the device lab 
 | Modified device clock | ✅ `wrong_device_clock_alone_is_not_fraud`, `wrong_device_clock_with_vpn_is_suspicious`, `clock.fix_age_mismatch` |
 | Impossible travel | ✅ in-request teleport and cross-request `IMPOSSIBLE_TRAVEL`, also across install IDs of one account (`subject`) |
 | Inconsistent GPS and network location | ✅ `network.ip_location_mismatch` vectors |
+| GPS far from the visible Wi-Fi / cells | ✅ `radio.location_mismatch`: backend `radio.test.ts` (validation, locators, margins, end to end) and the `gps_hanoi_visible_wifi_singapore…` decision vectors; SDK collector tests on both platforms |
 
 ### Cross-platform
 

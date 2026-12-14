@@ -4,12 +4,14 @@ import com.geoverify.sdk.internal.attestation.AttestationPayload
 import com.geoverify.sdk.internal.attestation.AttestationProvider
 import com.geoverify.sdk.internal.configuration.LocationPolicy
 import com.geoverify.sdk.internal.configuration.MotionPolicy
+import com.geoverify.sdk.internal.configuration.RadioPolicy
 import com.geoverify.sdk.internal.core.Clock
 import com.geoverify.sdk.internal.core.Dependencies
 import com.geoverify.sdk.internal.core.DeviceSnapshot
 import com.geoverify.sdk.internal.core.json.JsonObject
 import com.geoverify.sdk.internal.core.json.JsonReader
 import com.geoverify.sdk.internal.core.json.jsonObject
+import com.geoverify.sdk.internal.evidence.CellType
 import com.geoverify.sdk.internal.evidence.IntegritySection
 import com.geoverify.sdk.internal.evidence.LocationPermission
 import com.geoverify.sdk.internal.evidence.MotionSection
@@ -20,7 +22,14 @@ import com.geoverify.sdk.internal.location.LocationAccess
 import com.geoverify.sdk.internal.location.LocationCollector
 import com.geoverify.sdk.internal.location.LocationOutcome
 import com.geoverify.sdk.internal.location.RawFix
+import com.geoverify.sdk.internal.network.CellObservation
 import com.geoverify.sdk.internal.network.NetworkCollector
+import com.geoverify.sdk.internal.network.RadioCapture
+import com.geoverify.sdk.internal.network.RadioCollector
+import com.geoverify.sdk.internal.network.RadioProbe
+import com.geoverify.sdk.internal.network.RawCell
+import com.geoverify.sdk.internal.network.WifiObservation
+import com.geoverify.sdk.internal.network.WifiSnapshot
 import com.geoverify.sdk.internal.sensor.MotionCollector
 import com.geoverify.sdk.internal.transport.Backoff
 import com.geoverify.sdk.internal.transport.HttpRequest
@@ -112,6 +121,61 @@ internal class FakeMotionCollector(
     }
 }
 
+/**
+ * The radio environment of `test-vectors/evidence/android-valid.json`, observed relative to [nowElapsedNanos]: the
+ * Wi-Fi scan 2.1 s before, the cell info 0.9 s before. Taking the section at that instant reproduces the sample.
+ */
+internal fun sampleRadioCapture(nowElapsedNanos: Long): RadioCapture.Collected {
+    val wifiSeen = nowElapsedNanos - 2_100_000_000L
+    val cellsSeen = nowElapsedNanos - 900_000_000L
+    return RadioCapture.Collected(
+        wifi = listOf(
+            WifiObservation("00:00:5e:00:53:01", -52, 5180, connected = false, observedAtElapsedNanos = wifiSeen),
+            WifiObservation("00:00:5e:00:53:02", -67, 2437, connected = false, observedAtElapsedNanos = wifiSeen),
+            WifiObservation("00:00:5e:00:53:03", -81, 2462, connected = false, observedAtElapsedNanos = wifiSeen),
+        ),
+        cells = listOf(
+            CellObservation(CellType.LTE, "452", "04", 12501, 26918913L, 278, -97, 4, registered = true, observedAtElapsedNanos = cellsSeen),
+            CellObservation(CellType.LTE, null, null, null, null, 131, -106, null, registered = false, observedAtElapsedNanos = cellsSeen),
+        ),
+    )
+}
+
+/** Radio collector returning [capture] (default: the sample environment at [clock]'s current time) or throwing [failure]. */
+internal class FakeRadioCollector(private val clock: Clock) : RadioCollector {
+    @Volatile var capture: RadioCapture? = null
+    @Volatile var failure: Exception? = null
+    @Volatile var lastPolicy: RadioPolicy? = null
+    val calls = AtomicInteger()
+    override suspend fun collect(policy: RadioPolicy): RadioCapture {
+        calls.incrementAndGet()
+        lastPolicy = policy
+        failure?.let { throw it }
+        return capture ?: sampleRadioCapture(clock.elapsedRealtimeNanos())
+    }
+}
+
+/** Scriptable [RadioProbe]; counts calls. */
+internal class FakeRadioProbe(
+    @Volatile var wifi: () -> WifiSnapshot = { WifiSnapshot(emptyList(), null) },
+    @Volatile var telephony: Boolean = true,
+    @Volatile var fresh: suspend () -> List<RawCell>? = { null },
+    @Volatile var cached: () -> List<RawCell> = { emptyList() },
+) : RadioProbe {
+    val freshCalls = AtomicInteger()
+    val cachedCalls = AtomicInteger()
+    override fun wifi(): WifiSnapshot = wifi.invoke()
+    override fun hasTelephony(): Boolean = telephony
+    override suspend fun freshCells(): List<RawCell>? {
+        freshCalls.incrementAndGet()
+        return fresh.invoke()
+    }
+    override fun cachedCells(): List<RawCell> {
+        cachedCalls.incrementAndGet()
+        return cached.invoke()
+    }
+}
+
 internal class FakeAttestation(var payload: AttestationPayload = AttestationPayload.PlayIntegrity("token-abc")) : AttestationProvider {
     val hashes: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
     val warmUps = AtomicInteger()
@@ -150,17 +214,20 @@ internal class FakeTransport : HttpTransport {
 internal fun jsonResponse(status: Int, body: JsonObject): HttpResponse = HttpResponse(status, body.toJsonBytes())
 internal fun textResponse(status: Int, body: String): HttpResponse = HttpResponse(status, body.toByteArray())
 
+/** The protocol §4 sample challenge. [radio] is the raw `policy.radio` JSON, omitted when null. */
 internal fun challengeBody(
     challengeId: String = CHALLENGE_ID,
     attestation: String = "preferred",
     motionEnabled: Boolean = true,
+    radio: String? = """{"enabled":true,"max_wifi":20,"max_cells":8}""",
 ): JsonObject = JsonReader.parse(
     """
     {"challenge_id":"$challengeId","nonce":"$NONCE_B64","issued_at_ms":1795700000000,"expires_at_ms":1795700120000,
      "policy":{"verification_level":"standard","attestation":"$attestation",
        "location":{"desired_accuracy_m":100,"timeout_ms":8000,"max_fix_age_ms":30000,"max_fixes":3},
        "motion":{"enabled":$motionEnabled,"window_ms":1000,"sample_rate_hz":50},
-       "network":{"enabled":true},"integrity_checks":{"enabled":true}},
+       "network":{"enabled":true},"integrity_checks":{"enabled":true},
+       "device_check":{"enabled":false}${radio?.let { ",\"radio\":$it" } ?: ""}},
      "some_future_field":{"ignored":true}}
     """.trimIndent(),
 ).asObject()!!
@@ -207,6 +274,9 @@ internal class TestEnvironment {
     val integrity = FakeIntegrityCollector()
     val network = FakeNetworkCollector()
     val motion = FakeMotionCollector()
+    val radio = FakeRadioCollector(clock)
+    /** The radio collector wired into [dependencies]; replace it to run the real collector over a [FakeRadioProbe]. */
+    var radioCollector: RadioCollector = radio
     val attestation = FakeAttestation()
     val transport = FakeTransport()
     val backoff = RecordingBackoff()
@@ -220,6 +290,7 @@ internal class TestEnvironment {
         integrityCollector = integrity,
         networkCollector = network,
         motionCollector = motion,
+        radioCollector = radioCollector,
         attestation = attestation,
         transport = transport,
         installIdStore = { INSTALL_ID },

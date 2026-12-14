@@ -556,6 +556,57 @@ final class FakeDeviceTokenProvider: DeviceTokenProviding, @unchecked Sendable {
     }
 }
 
+// MARK: - Fake Wi-Fi (NEHotspotNetwork)
+
+/// Stands in for `NEHotspotNetwork.fetchCurrent`.
+final class FakeWiFiNetworkProvider: CurrentWiFiNetworkProviding, @unchecked Sendable {
+    /// Distinctive, so a test can prove it never appears in the evidence or anywhere else.
+    static let sampleSSID = "GeoVerify-Test-SSID-7f3a9c"
+    /// iOS style, without leading zeros; normalizes to the sample's `00:00:5e:00:53:01`.
+    static let sampleBSSID = "0:0:5E:0:53:1"
+    static let sampleNetwork = CurrentWiFiNetwork(ssid: sampleSSID, bssid: sampleBSSID)
+
+    struct State {
+        var supported = true
+        /// `nil`: not on Wi-Fi, or the app lacks the entitlement.
+        var network: CurrentWiFiNetwork? = FakeWiFiNetworkProvider.sampleNetwork
+        var error: AppAttestError?
+        /// Like a callback that never arrives: returns only when the task is cancelled.
+        var hang = false
+        var calls = 0
+        var stoppedAfterCancel = 0
+    }
+
+    let state = Locked(State())
+
+    init(network: CurrentWiFiNetwork? = FakeWiFiNetworkProvider.sampleNetwork, supported: Bool = true) {
+        state.withLock {
+            $0.network = network
+            $0.supported = supported
+        }
+    }
+
+    var isSupported: Bool { state.snapshot.supported }
+
+    func fetchCurrent() async throws -> CurrentWiFiNetwork? {
+        let config = state.withLock { state -> State in
+            state.calls += 1
+            return state
+        }
+        if config.hang {
+            do {
+                // The same bridge the live provider uses: the callback never fires, only cancellation resumes it.
+                return try await withCancellableContinuation { (_: @escaping @Sendable (Result<CurrentWiFiNetwork?, Error>) -> Void) in }
+            } catch {
+                state.withLock { $0.stoppedAfterCancel += 1 }
+                throw error
+            }
+        }
+        if let error = config.error { throw error }
+        return config.network
+    }
+}
+
 final class InMemoryKeyStore: AttestationKeyStore, @unchecked Sendable {
     let stored: Locked<String?>
     let deletes = Locked(0)
@@ -592,6 +643,9 @@ final class Harness: @unchecked Sendable {
     let deviceToken = FakeDeviceTokenProvider()
     /// `DeviceCheckCollector.timeout`; the production 3 s by default.
     var deviceCheckTimeout: TimeInterval = 3
+    let wifi = FakeWiFiNetworkProvider()
+    /// `RadioCollector.timeout`; the production 2 s by default.
+    var radioTimeout: TimeInterval = 2
     let attestService: FakeAppAttestService
     let keyStore: InMemoryKeyStore
     let clock = TestClock()
@@ -617,6 +671,7 @@ final class Harness: @unchecked Sendable {
             network: network,
             motion: motion,
             deviceCheck: DeviceCheckCollector(provider: deviceToken, timeout: deviceCheckTimeout),
+            radio: RadioCollector(provider: wifi, timeout: radioTimeout),
             attestation: AppAttestProvider(service: attestService, keyStore: keyStore),
             device: device,
             clock: clock.clock,

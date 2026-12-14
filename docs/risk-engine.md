@@ -11,6 +11,7 @@ at face value.
 | Evidence document | SDK | It is **not** trusted. Schema-validated, then treated as claims to cross-check |
 | Attestation outcome | Backend's own App Attest / Play Integrity verification | Cryptographic checks against Apple/Google roots and the request hash |
 | IP intelligence | Connection source address → provider | The address comes from the socket (or a trusted proxy), not from the client |
+| Radio estimate | The evidence's visible Wi-Fi access points and cells → radio locator (`radioLocator`: a static table, or the Google Geolocation API) | The positions come from the locator, not the device. The identifiers are device claims: covered by the attestation's request hash, but a rooted or jailbroken device can forge them |
 | History | Previous `VERIFIED` locations for this install and, when the challenge has a `subject`, for that customer account; timed by the server clock | Server-side state. The account handle comes from the customer's backend, so rotating the install ID does not reset it |
 | Attested before | Whether this install (App Attest key registered, or a valid attestation) or account passed attestation in the last 90 days | Server-side state |
 | App Attest risk metric (iOS) | Apple's attestation-data API, from the key's stored receipt | Receipts are fetched from Apple over TLS; CMS signature, chain to Apple Root CA - G3, app ID, key and creation time are checked |
@@ -65,6 +66,7 @@ app, platform or install (`CHALLENGE_INVALID`).
 | `integrity.hooking` | device_integrity | 50 (reject with `compromisedDeviceAction: reject`) | DEVICE_INTEGRITY_COMPROMISED | `hooking.*` |
 | `integrity.debugger` | device_integrity | 20 | DEVICE_INTEGRITY_COMPROMISED | `debugger.*` |
 | `integrity.tamper` | device_integrity | 50 | APP_INTEGRITY_FAILED | `tamper.*` |
+| `radio.location_mismatch` | network | 45 (Wi-Fi-grade estimate, radius ≤ 250 m) · 25 (cell-grade) | NETWORK_LOCATION_MISMATCH | The fix is more than `radioMismatchM` from where the visible Wi-Fi/cells are, beyond both accuracy radii and the distance the device could have moved since the scan (reported speed, capped at 70 m/s) |
 | `network.ip_location_mismatch` | network | 15 (> 1000 km) · 25 (> 5000 km) | NETWORK_LOCATION_MISMATCH | IP geolocation far from the fix, beyond the provider's accuracy radius |
 | `network.anonymizer` | network | 25 (Tor) · 15 (VPN/proxy/hosting) · 10 (device-reported) | ANONYMIZING_NETWORK | IP intelligence or device flags |
 | `network.timezone_mismatch` | network | 10 | LOCATION_INCONSISTENT | Device UTC offset > 4 h from the fix's solar offset |
@@ -92,9 +94,15 @@ everything it relies on.
 | Max fix age | 60 s | 15 s |
 | Play Integrity tier below `device` | +35 / +50 | **reject** |
 | App Attest risk metric maximum (`appAttestRiskMetricMax`) | 10 | 5 |
+| Radio mismatch margin (`radioMismatchM`) | 1000 m | 500 m |
+| Oldest Wi-Fi scan / cell info used (`radioMaxObservationAgeMs`) | 120 s | 60 s |
 | Suspicious / reject score | 30 / 80 | 25 / 70 |
 | SDK collection: desired accuracy, timeout, fixes | 100 m, 8 s, 3 | 30 m, 10 s, 5 |
 | SDK collection: motion window | 1.0 s @ 50 Hz | 1.5 s @ 50 Hz |
+| SDK collection: radio (`radioEnabled`, `radioMaxWifi`, `radioMaxCells`) | on, 20 access points, 8 cells | on, 20, 8 |
+
+Radio collection is requested only when a radio locator is configured; with `radioLocator:
+none` (the default) the challenge always says `radio.enabled: false`.
 
 The collection settings travel to the SDK inside each challenge, so changing a policy
 changes device behaviour on the next verification, with no app release.
@@ -116,6 +124,16 @@ changes device behaviour on the next verification, with no app release.
   `compromisedDeviceAction: reject`.
 - **IP vs. GPS never rejects alone.** Carrier routing, VPNs and corporate egress all
   produce honest mismatches. Combined with other anomalies it can reach SUSPICIOUS.
+- **Radio vs. GPS is stronger, and still never rejects alone.** Mock location apps and a hooked
+  location API move the fix but not the Wi-Fi the phone can see, so a Wi-Fi-grade mismatch alone
+  is SUSPICIOUS (45). Locator data goes stale, though: an access point moves with its owner, cells
+  are re-planned. So the rule gives away both accuracy radii, a margin, and the movement since
+  the scan, and matches that disagree widen the static locator's estimate instead of averaging
+  it away. Even with an IP mismatch and a VPN on top it stays below `rejectScore` at standard. A
+  device that is not on Wi-Fi, an iOS app without the Wi-Fi entitlement, a permission refusal,
+  transmitters the locator does not know, or a locator outage all skip the rule (missing evidence,
+  never fraud). Agreement does not lower the score: forging a consistent radio environment is
+  possible on a rooted device (docs/threat-model.md T16).
 - **Device reputation never rejects alone.** A high App Attest risk metric or a DeviceCheck
   flag reaches SUSPICIOUS (30–45 points); it takes other evidence to reject. Both only add risk:
   a missing metric (first verification with a key, Apple unreachable) or a withheld DeviceCheck

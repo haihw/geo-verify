@@ -10,7 +10,8 @@ GeoVerify collects the minimum needed to judge one location claim (AGENT.md §13
 | Install ID | Correlate an install's verifications (impossible travel, App Attest key binding) | Random UUID created by the SDK; not a hardware ID; kept in no-backup storage, so reset by reinstall and not carried to a new device by a backup restore |
 | OS name/version, device model, UTC offset | Compatibility and a time-zone consistency check | No IMEI, serial, advertising ID or account |
 | Integrity indicator codes | Supplementary tamper evidence | Codes only (`root.su_binary`), no file listings |
-| Connection type, VPN/proxy flags, carrier country (Android) | Network consistency | No SSID, BSSID, cell ID or IP from the device |
+| Connection type, VPN/proxy flags, carrier country (Android) | Network consistency | No SSID or IP from the device |
+| Radio environment, only when the backend has a radio locator: BSSIDs of visible Wi-Fi access points (iOS: the connected one only), signal and frequency; identities, signal and timing advance of visible cells (Android) | A location estimate that location spoofing does not move ([protocol §6.4](protocol.md#64-radio-environment-schema-12)) | Never the network name (SSID). Access points marked `_nomap`, randomized and phone-hotspot addresses are left out on the device. Collected once during the verification; the SDK never starts a Wi-Fi scan. Off unless the operator configures a locator |
 | Motion aggregates (mean/std-dev of accelerometer and gyroscope magnitude) | Sensor/location consistency | No raw samples |
 | Attestation (App Attest assertion / Play Integrity token) | App and device integrity | Contains no location |
 | DeviceCheck device token (iOS, only when the tenant opts into DeviceCheck flags) | Device reputation across reinstalls | Opaque, Apple-encrypted, short-lived; the backend cannot read an identifier from it. Forwarded to Apple during the request, never stored or logged |
@@ -34,6 +35,17 @@ minute, or up to a day for the App Attest registration limit.
 | App Attest receipt + risk metric per key | Lifetime of the key | Apple's receipt for the key and one number: keys attested for this app on the device in 30 days |
 | Verification events: decision, reasons, triggered rules, score, features, join keys, shadow-model results | 90 days (`events.retentionMs`) | For measuring and training rules and models. No coordinates finer than a ~11 km cell, no IP address, and no install ID, account handle, context, evidence or token in clear. Install, account and network (/24 or /48) keys are tenant-scoped HMAC pseudonyms |
 | Outcomes reported by the customer: label, category, source, two timestamps | 90 days (`events.retentionMs`) | Enumerations only: there is no free-text field |
+
+**BSSIDs and cell identities are not stored.** They are used during the request to look up a
+position and then dropped: verification records, events, logs and metrics keep only counts, the
+radio type, the serving cell's country code (MCC), and the distance between the radio estimate and
+the fix. A BSSID is a stable hardware identifier of the access point, and a home router's BSSID
+locates a home, which is why none of it is kept.
+
+**At Google (only with `radioLocator.provider: "google"`):** the BSSIDs, signal strengths and cell
+identities of one verification are sent to the Google Geolocation API to get a position. Google is
+then a processor of that data under the operator's agreement with Google; no SSID, IP address of the
+device, install ID or account handle is sent. The `static` locator keeps everything on the backend.
 
 **At Apple:** with DeviceCheck flags on, Apple stores two bits per device for the customer's developer team
 (and the month they last changed). GeoVerify sets one of them only after a hard-fraud rejection; the bit

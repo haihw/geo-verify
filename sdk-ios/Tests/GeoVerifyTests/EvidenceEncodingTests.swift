@@ -21,19 +21,21 @@ struct EvidenceEncodingTests {
         #expect(keyPaths(produced) == keyPaths(expected), "\(name): key sets differ")
     }
 
-    /// Compares a schema 1.1 document with a shared sample in test-vectors/evidence/, which may still be a
-    /// schema 1.0 document without `device_check`. 1.1 only adds that optional section (protocol §11), so the
-    /// 1.1 parts are checked here and everything else must match the sample exactly.
+    /// Compares a schema 1.2 document with a shared sample in test-vectors/evidence/. Some samples are still
+    /// schema 1.0 documents without the optional `device_check` (1.1) and `radio` (1.2) sections (protocol §11:
+    /// a minor bump only adds optional fields). An optional section the sample has must match exactly; one it
+    /// lacks must be `not_requested` here (an absent section means the same). Everything else must match exactly.
     private func assertMatchesSample(_ produced: [String: Any], _ name: String) throws {
         var produced = produced
         var expected = try sample(name)
-        #expect(produced["schema_version"] as? String == "1.1", "\(name)")
+        #expect(produced["schema_version"] as? String == "1.2", "\(name)")
         #expect((expected["schema_version"] as? String)?.hasPrefix("1.") == true, "\(name): sample is not schema 1.x")
-        #expect(NSDictionary(dictionary: produced["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]),
-                "\(name): device_check")
-        for key in ["schema_version", "device_check"] {
+        produced["schema_version"] = nil
+        expected["schema_version"] = nil
+        for key in ["device_check", "radio"] where expected[key] == nil {
+            #expect(NSDictionary(dictionary: produced[key] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]),
+                    "\(name): \(key)")
             produced[key] = nil
-            expected[key] = nil
         }
         assertEqualJSON(produced, expected, name)
     }
@@ -62,7 +64,8 @@ struct EvidenceEncodingTests {
         integrity: IntegrityEvidence = .collected([]),
         network: NetworkEvidence = .collected(connectionType: .wifi, vpnActive: false, proxyConfigured: false),
         motion: MotionEvidence,
-        deviceCheck: DeviceCheckEvidence = .notRequested
+        deviceCheck: DeviceCheckEvidence = .notRequested,
+        radio: RadioEvidence = .notRequested
     ) -> EvidenceDocument {
         EvidenceAssembler.makeDocument(
             challengeId: challengeId,
@@ -76,7 +79,8 @@ struct EvidenceEncodingTests {
             integrity: integrity,
             network: network,
             motion: motion,
-            deviceCheck: deviceCheck
+            deviceCheck: deviceCheck,
+            radio: radio
         )
     }
 
@@ -85,19 +89,27 @@ struct EvidenceEncodingTests {
         accelMagnitudeMean: 9.807, accelMagnitudeStddev: 0.021, gyroMagnitudeMean: 0.004, gyroMagnitudeStddev: 0.002
     )
 
-    @Test("Reproduces test-vectors/evidence/ios-valid.json exactly (keys, nulls, values)")
-    func iosValid() throws {
+    @Test("Reproduces test-vectors/evidence/ios-valid.json exactly (schema 1.2, radio included; keys, nulls, values)")
+    func iosValid() async throws {
         let fixes = try TestVectors.fixes("evidence/ios-valid.json").map { fix -> LocationFix in
             var fix = fix
             fix.ageMs = nil // recomputed by the assembler from collected_at_ms
             return fix
         }
+        // The radio section comes from the real collector, fed what NEHotspotNetwork reports on iOS: an SSID and
+        // a BSSID without leading zeros ("0:0:5E:0:53:1").
+        let radio = await RadioCollector(provider: FakeWiFiNetworkProvider())
+            .collect(policy: RadioPolicy(enabled: true, maxWifi: 20, maxCells: 8), permission: .precise)
         let produced = try encode(document(
             challengeId: "chl_TESTVECTOR000000000001",
             durationMs: 1830,
             location: .collected(fixes, permission: .precise),
-            motion: Self.collectedMotion
+            motion: Self.collectedMotion,
+            radio: radio
         ))
+        let expected = try sample("ios-valid.json")
+        #expect(expected["schema_version"] as? String == "1.2")
+        #expect(expected["radio"] != nil, "the sample carries a radio section")
         try assertMatchesSample(produced, "ios-valid.json")
     }
 
@@ -191,8 +203,9 @@ struct EvidenceEncodingTests {
         #expect(location["reason"] as? String == "timeout")
         #expect(location["permission"] as? String == "precise")
         #expect((location["fixes"] as? [Any])?.isEmpty == true)
-        #expect(object["schema_version"] as? String == "1.1")
+        #expect(object["schema_version"] as? String == "1.2")
         #expect(NSDictionary(dictionary: object["device_check"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
+        #expect(NSDictionary(dictionary: object["radio"] as? [String: Any] ?? [:]).isEqual(to: ["status": "not_requested"]))
         #expect(object["platform"] as? String == "ios")
         let sdk = try #require(object["sdk"] as? [String: Any])
         #expect(sdk["name"] as? String == "geoverify-ios")
@@ -211,7 +224,7 @@ struct EvidenceEncodingTests {
             motion: Self.collectedMotion,
             deviceCheck: .collected(token)
         ))
-        #expect(object["schema_version"] as? String == "1.1")
+        #expect(object["schema_version"] as? String == "1.2")
         let section = try #require(object["device_check"] as? [String: Any])
         #expect(Set(section.keys) == ["status", "token"])
         #expect(section["status"] as? String == "collected")
@@ -273,6 +286,75 @@ struct EvidenceEncodingTests {
         }
         #expect(String(describing: doc.deviceCheck).contains("redacted"))
         #expect(!Mirror(reflecting: doc.deviceCheck).children.contains { $0.value is Data })
+    }
+
+    // MARK: radio (schema 1.2)
+
+    @Test("radio collected: status, wifi, cells; every item has bssid, rssi_dbm, frequency_mhz, connected, age_ms with explicit nulls")
+    func radioCollected() throws {
+        let doc = document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: Self.collectedMotion,
+            radio: .collected(wifi: [.connected(bssid: "00:00:5e:00:53:01")])
+        )
+        let bytes = try EvidenceSerializer.serialize(doc)
+        let object = try JSONHelpers.object(bytes)
+        #expect(object["schema_version"] as? String == "1.2")
+        let section = try #require(object["radio"] as? [String: Any])
+        #expect(Set(section.keys) == ["status", "wifi", "cells"])
+        #expect(section["status"] as? String == "collected")
+        #expect((section["cells"] as? [Any])?.isEmpty == true)
+        let wifi = try #require(section["wifi"] as? [[String: Any]])
+        #expect(wifi.count == 1)
+        #expect(Set(wifi[0].keys) == ["bssid", "rssi_dbm", "frequency_mhz", "connected", "age_ms"])
+        #expect(wifi[0]["bssid"] as? String == "00:00:5e:00:53:01")
+        #expect(wifi[0]["connected"] as? Bool == true)
+        let text = String(decoding: bytes, as: UTF8.self)
+        for needle in ["\"rssi_dbm\":null", "\"frequency_mhz\":null", "\"age_ms\":null", "\"connected\":true", "\"cells\":[]"] {
+            #expect(text.contains(needle), "missing \(needle)")
+        }
+        // connected is a JSON boolean, not 1.
+        #expect((wifi[0]["connected"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true)
+    }
+
+    @Test("radio collected with no access point: wifi and cells are empty lists")
+    func radioCollectedEmpty() throws {
+        let object = try encode(document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: .notRequested,
+            radio: .collected(wifi: [])
+        ))
+        let section = try #require(object["radio"] as? [String: Any])
+        #expect(NSDictionary(dictionary: section).isEqual(to: ["status": "collected", "wifi": [Any](), "cells": [Any]()]), "\(section)")
+    }
+
+    @Test("radio: unavailable carries status and reason; not_requested carries only status", arguments: [
+        (RadioEvidence.unavailable(.permissionDenied), ["status": "unavailable", "reason": "permission_denied"]),
+        (RadioEvidence.unavailable(.timeout), ["status": "unavailable", "reason": "timeout"]),
+        (RadioEvidence.unavailable(.error), ["status": "unavailable", "reason": "error"]),
+        (RadioEvidence.unavailable(.unsupported), ["status": "unavailable", "reason": "unsupported"]),
+        (RadioEvidence.notRequested, ["status": "not_requested"]),
+    ])
+    func radioShapes(section: RadioEvidence, expected: [String: String]) throws {
+        let object = try encode(document(
+            challengeId: "chl_TESTCHALLENGE000001",
+            durationMs: 5,
+            location: .collected(sampleFixes, permission: .precise),
+            motion: .notRequested,
+            radio: section
+        ))
+        let encoded = try #require(object["radio"] as? [String: Any])
+        #expect(NSDictionary(dictionary: encoded).isEqual(to: expected), "\(encoded)")
+    }
+
+    @Test("radio.wifi never exceeds 50 items")
+    func radioWifiCap() {
+        let many = (0..<60).map { WifiAccessPoint.connected(bssid: String(format: "00:00:5e:00:%02x:%02x", $0 / 256, $0 % 256)) }
+        #expect(RadioEvidence.collected(wifi: many).wifi.count == 50)
     }
 
     @Test("A collected location with no fixes is encoded as unavailable/timeout, never as collected with []")

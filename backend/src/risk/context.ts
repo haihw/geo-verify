@@ -3,6 +3,7 @@ import type { AttestationOutcome } from '../attestation/types.ts';
 import type { Evidence, Fix } from '../evidence/model.ts';
 import type { HistoryEntry } from '../history/store.ts';
 import type { IpIntel } from '../network/ip-intel.ts';
+import type { LocatedRadio } from '../network/radio.ts';
 import type { Level, Reason } from '../protocol/reasons.ts';
 import type { LevelPolicy } from './policy.ts';
 
@@ -34,6 +35,8 @@ export interface RiskContext {
   /** null when the address is unknown to the provider or the provider is unavailable. */
   ipIntel: IpIntel | null;
   history: HistoryEntry[];
+  /** Where the visible Wi-Fi and cells are; null or absent when not collected, unknown to the locator, or no locator. */
+  radio?: LocatedRadio | null;
   /** DeviceCheck flag state; null or absent when not queried (not configured, no token, Apple unreachable). */
   deviceCheck?: DeviceFlag | null;
   /** This install, or the customer account (`subject`), passed attestation before (docs/threat-model.md T1). */

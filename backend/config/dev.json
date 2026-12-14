@@ -13,6 +13,19 @@
       { "cidr": "203.0.113.0/24", "country": "SG", "latitude": 1.29, "longitude": 103.85, "accuracyRadiusKm": 20, "anonymizer": "vpn" }
     ]
   },
+  "radioLocator": {
+    "provider": "static",
+    "_comment": "Fixtures in the IANA documentation MAC range 00:00:5e:00:53:xx (RFC 7042) and a made-up cell. :01-:03 and the cell are at the samples' location in test-vectors/evidence; :10 is at the iOS interop fix.",
+    "wifi": [
+      { "bssid": "00:00:5e:00:53:01", "latitude": 21.02845, "longitude": 105.85410, "accuracyM": 40 },
+      { "bssid": "00:00:5e:00:53:02", "latitude": 21.02860, "longitude": 105.85390, "accuracyM": 50 },
+      { "bssid": "00:00:5e:00:53:03", "latitude": 21.02810, "longitude": 105.85440, "accuracyM": 60 },
+      { "bssid": "00:00:5e:00:53:10", "latitude": 21.02851, "longitude": 105.80482, "accuracyM": 40 }
+    ],
+    "cells": [
+      { "mcc": "452", "mnc": "04", "areaCode": 12501, "cellId": 26918913, "latitude": 21.0290, "longitude": 105.8530, "accuracyM": 1500 }
+    ]
+  },
   "events": { "store": "jsonl", "directory": "../var/events" },
   "shadowModels": [{ "path": "models/example-candidate.json" }],
   "tenants": [

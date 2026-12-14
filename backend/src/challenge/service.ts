@@ -28,6 +28,8 @@ export interface ChallengeResponse {
     integrity_checks: { enabled: boolean };
     /** Schema 1.1: whether the iOS SDK should add a DeviceCheck device token to the evidence. */
     device_check: { enabled: boolean };
+    /** Schema 1.2: whether the SDK should add the visible Wi-Fi access points and cells. */
+    radio: { enabled: boolean; max_wifi: number; max_cells: number };
   };
 }
 
@@ -37,12 +39,18 @@ export class ChallengeService {
   readonly #clock: Clock;
   readonly #ttlMs: number;
   readonly #deviceCheckEnabled: (app: TenantApp) => boolean;
+  readonly #radioLocatorConfigured: boolean;
 
-  constructor(deps: { store: ChallengeStore; clock: Clock; ttlMs: number; deviceCheckEnabled?: (app: TenantApp) => boolean }) {
+  constructor(deps: {
+    store: ChallengeStore; clock: Clock; ttlMs: number; deviceCheckEnabled?: (app: TenantApp) => boolean;
+    /** A radio locator is configured; without one the radio environment is never asked for. */
+    radioLocatorConfigured?: boolean;
+  }) {
     this.#store = deps.store;
     this.#clock = deps.clock;
     this.#ttlMs = deps.ttlMs;
     this.#deviceCheckEnabled = deps.deviceCheckEnabled ?? (() => false);
+    this.#radioLocatorConfigured = deps.radioLocatorConfigured ?? false;
   }
 
   async issue(tenant: Tenant, body: unknown): Promise<ChallengeResponse> {
@@ -105,6 +113,11 @@ export class ChallengeService {
         network: { enabled: c.networkEnabled },
         integrity_checks: { enabled: c.integrityChecksEnabled },
         device_check: { enabled: record.purpose === 'verification' && this.#deviceCheckEnabled(app) },
+        radio: {
+          enabled: record.purpose === 'verification' && this.#radioLocatorConfigured && c.radioEnabled,
+          max_wifi: c.radioMaxWifi,
+          max_cells: c.radioMaxCells,
+        },
       },
     };
   }

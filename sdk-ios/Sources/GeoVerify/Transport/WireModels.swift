@@ -112,6 +112,27 @@ struct PolicyWire: Decodable, Sendable {
         }
     }
 
+    /// `policy.radio` (schema 1.2): `{ "enabled": bool, "max_wifi": 1–50, "max_cells": 1–16 }`. A field of the
+    /// wrong type decodes as `nil`; `VerificationPolicy` then leaves radio collection off.
+    struct Radio: Decodable, Sendable {
+        var enabled: Bool?
+        var maxWifi: Double?
+        var maxCells: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case enabled
+            case maxWifi = "max_wifi"
+            case maxCells = "max_cells"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try? c.decodeIfPresent(Bool.self, forKey: .enabled)
+            maxWifi = try? c.decodeIfPresent(Double.self, forKey: .maxWifi)
+            maxCells = try? c.decodeIfPresent(Double.self, forKey: .maxCells)
+        }
+    }
+
     var verificationLevel: String?
     var attestation: String?
     var location: Location?
@@ -119,12 +140,14 @@ struct PolicyWire: Decodable, Sendable {
     var network: Toggle?
     var integrityChecks: Toggle?
     var deviceCheck: Toggle?
+    var radio: Radio?
 
     enum CodingKeys: String, CodingKey {
         case verificationLevel = "verification_level"
         case attestation, location, motion, network
         case integrityChecks = "integrity_checks"
         case deviceCheck = "device_check"
+        case radio
     }
 
     init(from decoder: Decoder) throws {
@@ -136,6 +159,7 @@ struct PolicyWire: Decodable, Sendable {
         network = try? c.decodeIfPresent(Toggle.self, forKey: .network)
         integrityChecks = try? c.decodeIfPresent(Toggle.self, forKey: .integrityChecks)
         deviceCheck = try? c.decodeIfPresent(Toggle.self, forKey: .deviceCheck)
+        radio = try? c.decodeIfPresent(Radio.self, forKey: .radio)
     }
 }
 

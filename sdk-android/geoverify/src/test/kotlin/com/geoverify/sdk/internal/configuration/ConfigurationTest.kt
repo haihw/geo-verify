@@ -73,6 +73,7 @@ class VerificationPolicyTest {
         assertEquals(MotionPolicy(false, 2_000, 100), policy.motion)
         assertEquals(false, policy.networkEnabled)
         assertEquals(false, policy.integrityChecksEnabled)
+        assertEquals(RadioPolicy.DISABLED, policy.radio)
     }
 
     @Test
@@ -95,6 +96,63 @@ class VerificationPolicyTest {
         assertEquals(20, policy.location.maxFixes)
         assertEquals(60_000L, policy.motion.windowMs)
         assertEquals(200, policy.motion.sampleRateHz)
+    }
+
+    private fun radio(json: String): RadioPolicy =
+        VerificationPolicy.parse(JsonReader.parse("""{"radio":$json}""").asObject()).radio
+
+    @Test
+    fun radioIsEnabledWithTheGivenLimits() {
+        assertEquals(RadioPolicy(true, 20, 8), radio("""{"enabled":true,"max_wifi":20,"max_cells":8}"""))
+        assertEquals(RadioPolicy(true, 1, 16), radio("""{"max_cells":16,"max_wifi":1,"enabled":true,"future":0}"""))
+        assertEquals("integral decimals are integers", RadioPolicy(true, 20, 8), radio("""{"enabled":true,"max_wifi":20.0,"max_cells":8.0}"""))
+    }
+
+    @Test
+    fun radioIsDisabledWhenAbsent() {
+        assertEquals(RadioPolicy.DISABLED, VerificationPolicy.DEFAULT.radio)
+        assertEquals(false, VerificationPolicy.parse(null).radio.enabled)
+        assertEquals(false, VerificationPolicy.parse(JsonReader.parse("{}").asObject()).radio.enabled)
+        assertEquals(false, radio("null").enabled)
+        assertEquals(false, radio("""{"enabled":false,"max_wifi":20,"max_cells":8}""").enabled)
+    }
+
+    @Test
+    fun malformedRadioIsDisabled() {
+        val malformed = listOf(
+            "true", "\"enabled\"", "1", "[]", "[{\"enabled\":true}]",
+            """{"enabled":"true","max_wifi":20,"max_cells":8}""",
+            """{"enabled":1,"max_wifi":20,"max_cells":8}""",
+            """{"enabled":null,"max_wifi":20,"max_cells":8}""",
+            """{"max_wifi":20,"max_cells":8}""",
+            """{"enabled":true}""",
+            """{"enabled":true,"max_wifi":20}""",
+            """{"enabled":true,"max_cells":8}""",
+            """{"enabled":true,"max_wifi":"20","max_cells":8}""",
+            """{"enabled":true,"max_wifi":20,"max_cells":null}""",
+            """{"enabled":true,"max_wifi":20.5,"max_cells":8}""",
+            """{"enabled":true,"max_wifi":20,"max_cells":[8]}""",
+        )
+        for (json in malformed) assertEquals(json, RadioPolicy.DISABLED, radio(json))
+    }
+
+    @Test
+    fun radioLimitsAreClampedToTheSchema() {
+        assertEquals(RadioPolicy(true, 50, 16), radio("""{"enabled":true,"max_wifi":51,"max_cells":17}"""))
+        assertEquals(RadioPolicy(true, 50, 16), radio("""{"enabled":true,"max_wifi":9999999999,"max_cells":1000}"""))
+        assertEquals(RadioPolicy(true, 1, 1), radio("""{"enabled":true,"max_wifi":0,"max_cells":0}"""))
+        assertEquals(RadioPolicy(true, 1, 1), radio("""{"enabled":true,"max_wifi":-5,"max_cells":-9999999999}"""))
+        assertEquals(RadioPolicy(true, 50, 1), radio("""{"enabled":true,"max_wifi":50,"max_cells":1}"""))
+    }
+
+    @Test
+    fun aMalformedRadioBlockDoesNotAffectTheRestOfThePolicy() {
+        val policy = VerificationPolicy.parse(
+            JsonReader.parse("""{"attestation":"required","network":{"enabled":false},"radio":"on"}""").asObject(),
+        )
+        assertEquals(AttestationRequirement.REQUIRED, policy.attestation)
+        assertEquals(false, policy.networkEnabled)
+        assertEquals(RadioPolicy.DISABLED, policy.radio)
     }
 
     @Test

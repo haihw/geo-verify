@@ -10,8 +10,8 @@ import com.geoverify.sdk.internal.core.json.jsonObject
  * The orchestrator calls [serialize] **once** per verification and reuses the bytes for the request hash and
  * every submission attempt; the backend hashes the bytes before parsing, so no canonicalisation is needed.
  *
- * Keys are snake_case and follow the order of the protocol samples. Nullable fix fields are written as explicit
- * `null` (absent and null mean the same: unknown). Section fields other than `status`/`reason` are written only
+ * Keys are snake_case and follow the order of the protocol samples. Nullable fix, Wi-Fi and cell fields are written
+ * as explicit `null` (absent and null mean the same: unknown). Section fields other than `status`/`reason` are written only
  * when the section was collected; `reason` only when it is unavailable.
  */
 internal object EvidenceSerializer {
@@ -43,6 +43,7 @@ internal object EvidenceSerializer {
         put("integrity", integrity(d.integrity))
         put("network", network(d.network))
         put("motion", motion(d.motion))
+        put("radio", radio(d.radio))
     }
 
     private fun location(s: LocationSection): JsonObject = jsonObject {
@@ -107,5 +108,38 @@ internal object EvidenceSerializer {
             SectionStatus.UNAVAILABLE -> put("reason", s.reason?.wire)
             SectionStatus.NOT_REQUESTED -> Unit
         }
+    }
+
+    private fun radio(s: RadioSection): JsonObject = jsonObject {
+        put("status", s.status.wire)
+        when (s.status) {
+            SectionStatus.COLLECTED -> {
+                put("wifi", JsonArray(s.wifi.map { wifi(it) }))
+                put("cells", JsonArray(s.cells.map { cell(it) }))
+            }
+            SectionStatus.UNAVAILABLE -> put("reason", s.reason?.wire)
+            SectionStatus.NOT_REQUESTED -> Unit
+        }
+    }
+
+    private fun wifi(w: WifiEvidence): JsonObject = jsonObject {
+        put("bssid", w.bssid)
+        put("rssi_dbm", w.rssiDbm)
+        put("frequency_mhz", w.frequencyMhz)
+        put("connected", w.connected)
+        put("age_ms", w.ageMs)
+    }
+
+    private fun cell(c: CellEvidence): JsonObject = jsonObject {
+        put("type", c.type.wire)
+        put("mcc", c.mcc)
+        put("mnc", c.mnc)
+        put("area_code", c.areaCode)
+        put("cell_id", c.cellId)
+        put("pci", c.pci)
+        put("signal_dbm", c.signalDbm)
+        put("timing_advance", c.timingAdvance)
+        put("registered", c.registered)
+        put("age_ms", c.ageMs)
     }
 }

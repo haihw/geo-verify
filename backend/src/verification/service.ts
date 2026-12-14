@@ -2,7 +2,7 @@ import type { Tenant } from '../config.ts';
 import type { ChallengeRecord, ChallengeStore } from '../challenge/store.ts';
 import type { DeviceCheckFlags, DeviceFlag } from '../attestation/apple/device-check.ts';
 import { canonicalEnvelope, parseAttestationEnvelope, type AttestationEnvelope, type AttestationVerifier } from '../attestation/verifier.ts';
-import type { Fix } from '../evidence/model.ts';
+import type { Evidence, Fix } from '../evidence/model.ts';
 import { parseEvidence } from '../evidence/validate.ts';
 import { extractFeatures, type Pseudonymizer } from '../events/features.ts';
 import type { Features, VerificationEvent } from '../events/model.ts';
@@ -12,6 +12,7 @@ import type { HistoryEntry, HistoryStore } from '../history/store.ts';
 import { accountSubject, installSubject } from '../history/subjects.ts';
 import { HttpError } from '../http/errors.ts';
 import type { IpIntelProvider } from '../network/ip-intel.ts';
+import { radioQuery, type LocatedRadio, type RadioLocator } from '../network/radio.ts';
 import type { Logger } from '../observability/log.ts';
 import type { Metrics } from '../observability/metrics.ts';
 import { requestHash, sha256 } from '../protocol/binding.ts';
@@ -33,6 +34,8 @@ export interface VerificationDeps {
   verifications: VerificationStore;
   attestation: AttestationVerifier;
   ipIntel: IpIntelProvider;
+  /** Locates the visible Wi-Fi and cells (docs/protocol.md §6.4). Absent: no radio check. */
+  radio?: RadioLocator;
   history: HistoryStore;
   /** Installs and accounts that attested before (rule `attestation.downgrade`). */
   attested: AttestedStore;
@@ -149,7 +152,8 @@ export class VerificationService {
     const subjects = [installSubject(challenge), ...(challenge.subject ? [accountSubject(tenant.id, challenge.subject)] : [])];
     const deviceCheck = this.#d.deviceCheck?.enabledFor(app) ? this.#d.deviceCheck : null;
     const deviceToken = deviceCheck && evidence.deviceCheck.status === 'collected' ? evidence.deviceCheck.token : null;
-    const [attestation, ipIntel, histories, previouslyAttested, deviceFlag] = await Promise.all([
+    const policy = resolvePolicy(challenge.level, tenant.policyOverrides);
+    const [attestation, ipIntel, histories, previouslyAttested, deviceFlag, radio] = await Promise.all([
       this.#d.attestation.verify(s.envelope, challenge, app, s.requestHash),
       s.clientIp ? this.#d.ipIntel.lookup(s.clientIp).catch((): null => {
         this.#d.metrics.increment('geoverify_dependency_failures_total', { dependency: 'ip_intel' });
@@ -161,21 +165,21 @@ export class VerificationService {
         this.#d.metrics.increment('geoverify_dependency_failures_total', { dependency: 'device_check' });
         return { status: 'unavailable', reason: 'apple_unavailable' };
       }) : Promise.resolve(null),
+      this.#locateRadio(evidence, policy.radioMaxObservationAgeMs),
     ]);
     this.#d.metrics.increment('geoverify_attestations_total', { provider: attestation.provider, status: attestation.status });
     const history: HistoryEntry[] = histories.flat();
     if (attestation.status === 'valid') await this.#d.attested.mark(subjects, now);
 
-    const policy = resolvePolicy(challenge.level, tenant.policyOverrides);
     const assessment = this.#d.engine.assess({
-      evidence, level: challenge.level, policy, serverNowMs: now, attestation, ipIntel, history, deviceCheck: deviceFlag, previouslyAttested,
+      evidence, level: challenge.level, policy, serverNowMs: now, attestation, ipIntel, history, deviceCheck: deviceFlag, previouslyAttested, radio,
     });
     const fix = assessment.selectedFix;
     let features: Features = {};
     try {
       features = extractFeatures({
         evidence, level: challenge.level, serverNowMs: now, attestation, ipIntel, history, deviceCheck: deviceFlag,
-        previouslyAttested, selectedFix: fix, dimensionScores: assessment.dimensionScores,
+        previouslyAttested, selectedFix: fix, dimensionScores: assessment.dimensionScores, radio,
       });
     } catch (error) {
       // A feature bug costs a training row, never a decision.
@@ -202,6 +206,23 @@ export class VerificationService {
       deviceCheck.flag(app, deviceToken, { tenant: tenant.id, verificationId: response.verification_id });
     }
     return response;
+  }
+
+  /** The radio estimate, or null: not collected, nothing usable, unknown to the locator, or the locator is down. */
+  async #locateRadio(evidence: Evidence, maxObservationAgeMs: number): Promise<LocatedRadio | null> {
+    const locator = this.#d.radio;
+    if (!locator || locator.provider === 'none') return null;
+    const query = radioQuery(evidence, maxObservationAgeMs);
+    if (!query) return null;
+    try {
+      const estimate = await locator.locate(query);
+      this.#d.metrics.increment('geoverify_radio_lookups_total', { provider: locator.provider, result: estimate ? estimate.source : 'not_found' });
+      return estimate ? { ...estimate, maxAgeMs: query.maxAgeMs } : null;
+    } catch {
+      this.#d.metrics.increment('geoverify_radio_lookups_total', { provider: locator.provider, result: 'failed' });
+      this.#d.metrics.increment('geoverify_dependency_failures_total', { dependency: 'radio_locator' });
+      return null;
+    }
   }
 
   #hardReject(base: FinishBase, reason: Reason, rule: string): Promise<VerificationResponse> {

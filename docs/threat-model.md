@@ -69,6 +69,7 @@ Ranked by impact on decision integrity, then availability.
 | T13 | Low | CI and build supply chain not pinned | Open |
 | T14 | Medium | The event store is a new long-lived dataset (pseudonymous keys, coarse location, 90 days) | Mitigated by design; access control is deployment work |
 | T15 | Low | Outcome labels are customer-supplied: a tenant can mislabel its own verifications | Accepted while labels change no decision |
+| T16 | Medium | The radio check (Wi-Fi/cell vs. GPS) rests on device-reported identifiers and third-party position data | Mitigated by design (score only); inherent residue on rooted devices |
 
 ### T1. Attestation downgrade at `standard` (verified)
 
@@ -318,6 +319,33 @@ weight each tenant's labels by how well they agree with the others and with hard
 cap any one tenant's share, and prefer strong sources (`chargeback`, `manual_review`) over
 weak ones (`user_report`).
 
+### T16. Forged or replayed radio environment (design)
+
+The Wi-Fi/cell check (docs/protocol.md §6.4) catches the common spoofers (mock location apps, a
+hooked location API), which move the fix but not the radio. It does not stop:
+
+- **Forged scans.** On a rooted or jailbroken device, hooking `WifiManager`, `TelephonyManager` or
+  `NEHotspotNetwork` returns any list. BSSIDs near a target place are public in war-driving
+  databases, so a capable attacker sends a consistent environment. The attestation's request hash
+  covers the section, so this needs the device compromised, not just the client key (T1).
+- **Replay.** Radio data carries no challenge-specific secret: a scan recorded at the target place
+  can be replayed later from elsewhere. The challenge nonce prevents replaying a whole evidence
+  document, not one section's content.
+- **Relay.** A device or cheap access point at the target place rebroadcasting real BSSIDs
+  (BSSIDs are not authenticated) passes, like a colluder there (T3).
+- **Bad locator data.** A moved router or re-planned cell makes a genuine user look inconsistent;
+  an attacker who can add records to a crowd-sourced database could do the same deliberately.
+- **Third-party exposure.** With the Google locator, BSSIDs and cell identities leave the backend.
+
+*In place:* the rule only adds risk (45 Wi-Fi-grade, 25 cell-grade) and never rejects alone;
+both accuracy radii, a margin and the movement since the scan are given away; agreement never
+lowers the score, so forging a consistent environment buys nothing beyond not triggering the
+rule; missing radio data, unknown transmitters and locator outages skip the rule; matches that
+disagree widen the static locator's estimate; nothing radio-specific is stored (docs/privacy.md).
+*Not done:* a per-tenant radio map learned from attested, VERIFIED fixes would remove the Google
+dependency and detect replayed scans that contradict recent ones; latency-based checks (round
+trip to nearby infrastructure) do not depend on device-reported data at all.
+
 ## 5. Customer-integration risks
 
 The most likely real-world failures are in how customers use the result:
@@ -345,6 +373,8 @@ These remain even after the fixes above and should be stated to customers:
 - **A colluder physically at the location** can verify on someone's behalf (T3 narrows,
   not closes, this).
 - **Residential proxies** near the claimed location defeat IP/GPS correlation.
+- **A forged or relayed radio environment** defeats the Wi-Fi/cell check on a compromised device
+  or with hardware at the target place (T16).
 - **The rules and weights are documented**, and evidence is client-supplied, so a capable
   attacker sends evidence that triggers nothing. Only server-side signals (attestation,
   IP, history, time) are hard to fake.

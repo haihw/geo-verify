@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.2",
   "challenge_id": "chl_TESTVECTOR000000000001",
   "platform": "ios",
   "sdk": { "name": "geoverify-ios", "version": "0.1.0" },
@@ -18,5 +18,12 @@
   },
   "integrity": { "status": "collected", "indicators": [] },
   "network": { "status": "collected", "connection_type": "wifi", "vpn_active": false, "proxy_configured": false, "carrier_country_iso": null },
-  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.807, "accel_magnitude_stddev": 0.021, "gyro_magnitude_mean": 0.004, "gyro_magnitude_stddev": 0.002 }
+  "motion": { "status": "collected", "window_ms": 1000, "sample_count": 50, "accel_magnitude_mean": 9.807, "accel_magnitude_stddev": 0.021, "gyro_magnitude_mean": 0.004, "gyro_magnitude_stddev": 0.002 },
+  "radio": {
+    "status": "collected",
+    "wifi": [
+      { "bssid": "00:00:5e:00:53:01", "rssi_dbm": null, "frequency_mhz": null, "connected": true, "age_ms": null }
+    ],
+    "cells": []
+  }
 }

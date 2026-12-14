@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { StaticRange } from './network/ip-intel.ts';
+import type { StaticCellEntry, StaticWifiEntry } from './network/radio.ts';
 import type { Level, Platform } from './protocol/reasons.ts';
 import type { PolicyOverrides } from './risk/policy.ts';
 import { validateModelSpec, type LinearModelSpec } from './risk/shadow.ts';
@@ -99,6 +100,13 @@ export interface Config {
   };
   ipIntel: { provider: 'none' } | { provider: 'static'; ranges: StaticRange[] };
   /**
+   * Where the visible Wi-Fi access points and cells are (docs/protocol.md §6.4). `none` (default)
+   * also stops the SDKs collecting them. `static`: a table of known transmitters (the operator's own
+   * sites, fixtures). `google`: the Google Geolocation API, which receives BSSIDs and cell IDs
+   * (docs/privacy.md); `apiKeyPath` is a file holding the key.
+   */
+  radioLocator: RadioLocatorConfig;
+  /**
    * The learning dataset (docs/backend.md "Data for learning"): a privacy-scrubbed event per
    * decision and the outcomes customers report. `memory` is lost on restart; `jsonl` writes one
    * file per UTC day to `directory`; `none` turns collection and `POST /v1/outcomes` off.
@@ -130,9 +138,15 @@ export const DEFAULTS: Omit<Config, 'tenants'> = {
     verificationsPerMinutePerIp: 30, appAttestRegistrationsPerDayPerIp: 50, outcomesPerMinutePerTenant: 120,
   },
   ipIntel: { provider: 'none' },
+  radioLocator: { provider: 'none' },
   events: { store: 'memory', retentionMs: 90 * 24 * 3600_000 },
   shadowModels: [],
 };
+
+export type RadioLocatorConfig =
+  | { provider: 'none' }
+  | { provider: 'static'; wifi?: StaticWifiEntry[]; cells?: StaticCellEntry[] }
+  | { provider: 'google'; apiKeyPath: string; timeoutMs?: number; endpoint?: string };
 
 /** A config as written: nested sections may be partial; missing fields take DEFAULTS. */
 export type ConfigInput = Omit<Partial<Config>, 'server' | 'retention' | 'rateLimits' | 'events'> & {
@@ -154,6 +168,7 @@ export function buildConfig(input: ConfigInput): Config {
     retention: { ...DEFAULTS.retention, ...input.retention },
     rateLimits: { ...DEFAULTS.rateLimits, ...input.rateLimits },
     events: { ...DEFAULTS.events, ...input.events },
+    radioLocator: input.radioLocator ?? DEFAULTS.radioLocator,
   };
   validate(config);
   return config;
@@ -171,6 +186,9 @@ export function loadConfig(path: string): Config {
     appleRootCaG3Path: rel(raw.appleRootCaG3Path),
     playIntegrityServiceAccountPath: rel(raw.playIntegrityServiceAccountPath),
     events: raw.events ? { ...raw.events, directory: rel(raw.events.directory), pseudonymKeyPath: rel(raw.events.pseudonymKeyPath) } : undefined,
+    radioLocator: raw.radioLocator?.provider === 'google'
+      ? { ...raw.radioLocator, apiKeyPath: rel(raw.radioLocator.apiKeyPath) ?? raw.radioLocator.apiKeyPath }
+      : raw.radioLocator,
     shadowModels: (raw.shadowModels ?? []).map((m) =>
       'path' in m && typeof m.path === 'string' ? JSON.parse(readFileSync(resolve(base, m.path), 'utf8')) as LinearModelSpec : m as LinearModelSpec),
     tenants: (raw.tenants ?? []).map((t) => ({
@@ -197,6 +215,7 @@ function validate(config: Config): void {
   if (ev.store !== 'none' && ev.store !== 'memory' && ev.store !== 'jsonl') problems.push('events.store must be none, memory or jsonl');
   if (ev.store === 'jsonl' && (typeof ev.directory !== 'string' || ev.directory.length === 0)) problems.push('events.store "jsonl" needs events.directory');
   if (typeof ev.retentionMs !== 'number' || !(ev.retentionMs >= 3600_000)) problems.push('events.retentionMs must be at least one hour');
+  problems.push(...validateRadioLocator(config.radioLocator));
   if (!Array.isArray(config.shadowModels) || config.shadowModels.length > 10) problems.push('shadowModels must be a list of at most 10 models');
   const modelIds = new Set<string>();
   for (const [i, m] of (Array.isArray(config.shadowModels) ? config.shadowModels : []).entries()) {
@@ -237,4 +256,41 @@ function validate(config: Config): void {
     }
   }
   if (problems.length > 0) throw new Error(`invalid configuration:\n- ${problems.join('\n- ')}`);
+}
+
+const BSSID_CONFIG = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
+
+function validateRadioLocator(rl: RadioLocatorConfig | undefined): string[] {
+  if (!rl || typeof rl !== 'object') return ['radioLocator must be an object'];
+  const problems: string[] = [];
+  const place = (where: string, e: { latitude?: unknown; longitude?: unknown; accuracyM?: unknown }) => {
+    if (typeof e.latitude !== 'number' || Math.abs(e.latitude) > 90) problems.push(`${where}: latitude must be in [-90, 90]`);
+    if (typeof e.longitude !== 'number' || Math.abs(e.longitude) > 180) problems.push(`${where}: longitude must be in [-180, 180]`);
+    if (typeof e.accuracyM !== 'number' || !(e.accuracyM > 0) || e.accuracyM > 100_000) problems.push(`${where}: accuracyM must be in (0, 100000]`);
+  };
+  switch (rl.provider) {
+    case 'none':
+      break;
+    case 'static':
+      for (const [i, w] of (rl.wifi ?? []).entries()) {
+        if (typeof w.bssid !== 'string' || !BSSID_CONFIG.test(w.bssid)) problems.push(`radioLocator.wifi[${i}]: bssid must look like aa:bb:cc:dd:ee:ff`);
+        place(`radioLocator.wifi[${i}]`, w);
+      }
+      for (const [i, c] of (rl.cells ?? []).entries()) {
+        if (typeof c.mcc !== 'string' || !/^[0-9]{3}$/.test(c.mcc)) problems.push(`radioLocator.cells[${i}]: mcc must be a 3-digit string`);
+        if (typeof c.mnc !== 'string' || !/^[0-9]{2,3}$/.test(c.mnc)) problems.push(`radioLocator.cells[${i}]: mnc must be a 2- or 3-digit string`);
+        if (!Number.isSafeInteger(c.areaCode) || c.areaCode < 0) problems.push(`radioLocator.cells[${i}]: areaCode must be an integer ≥ 0`);
+        if (!Number.isSafeInteger(c.cellId) || c.cellId < 0) problems.push(`radioLocator.cells[${i}]: cellId must be an integer ≥ 0`);
+        place(`radioLocator.cells[${i}]`, c);
+      }
+      break;
+    case 'google':
+      if (typeof rl.apiKeyPath !== 'string' || rl.apiKeyPath.length === 0) problems.push('radioLocator "google" needs apiKeyPath');
+      if (rl.timeoutMs !== undefined && (!Number.isInteger(rl.timeoutMs) || rl.timeoutMs < 100 || rl.timeoutMs > 10_000)) problems.push('radioLocator.timeoutMs must be 100–10000');
+      if (rl.endpoint !== undefined && (typeof rl.endpoint !== 'string' || !rl.endpoint.startsWith('https://'))) problems.push('radioLocator.endpoint must be an https:// URL');
+      break;
+    default:
+      problems.push('radioLocator.provider must be none, static or google');
+  }
+  return problems;
 }

@@ -21,6 +21,13 @@ export interface LevelPolicy {
     motionSampleRateHz: number;
     networkEnabled: boolean;
     integrityChecksEnabled: boolean;
+    /**
+     * Ask for the radio environment (Wi-Fi access points and cells, docs/protocol.md §6.4). Sent
+     * only when a radio locator is configured, since nothing else uses it.
+     */
+    radioEnabled: boolean;
+    radioMaxWifi: number;
+    radioMaxCells: number;
   };
   /** Worst acceptable accuracy of the selected fix. Above it: UNABLE_TO_VERIFY. */
   maxAccuracyM: number;
@@ -58,6 +65,13 @@ export interface LevelPolicy {
   maxPlausibleSpeedMps: number;
   /** IP geolocation further than this from the fix (beyond the IP accuracy radius) adds risk. */
   networkMismatchKm: number;
+  /**
+   * The fix further than this from the radio estimate, beyond both accuracy radii and the movement
+   * since the scan, adds risk (rule radio.location_mismatch).
+   */
+  radioMismatchM: number;
+  /** Wi-Fi scan results and cell info older than this are not used: the device may have moved since. */
+  radioMaxObservationAgeMs: number;
   /** Device clock further than this from the server clock adds risk. */
   clockSkewToleranceMs: number;
   /** Score thresholds (0–100). */
@@ -72,6 +86,7 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
       desiredAccuracyM: 100, timeoutMs: 8000, maxFixAgeMs: 30_000, maxFixes: 3,
       motionEnabled: true, motionWindowMs: 1000, motionSampleRateHz: 50,
       networkEnabled: true, integrityChecksEnabled: true,
+      radioEnabled: true, radioMaxWifi: 20, radioMaxCells: 8,
     },
     maxAccuracyM: 500,
     maxFixAgeMs: 60_000,
@@ -85,6 +100,8 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
     appAttestRiskMetricMax: 10,
     maxPlausibleSpeedMps: 340,
     networkMismatchKm: 1000,
+    radioMismatchM: 1000,
+    radioMaxObservationAgeMs: 120_000,
     clockSkewToleranceMs: 10 * 60_000,
     suspiciousScore: 30,
     rejectScore: 80,
@@ -95,6 +112,7 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
       desiredAccuracyM: 30, timeoutMs: 10_000, maxFixAgeMs: 15_000, maxFixes: 5,
       motionEnabled: true, motionWindowMs: 1500, motionSampleRateHz: 50,
       networkEnabled: true, integrityChecksEnabled: true,
+      radioEnabled: true, radioMaxWifi: 20, radioMaxCells: 8,
     },
     maxAccuracyM: 100,
     maxFixAgeMs: 15_000,
@@ -108,6 +126,8 @@ export const DEFAULT_POLICIES: Record<Level, LevelPolicy> = {
     appAttestRiskMetricMax: 5,
     maxPlausibleSpeedMps: 340,
     networkMismatchKm: 1000,
+    radioMismatchM: 500,
+    radioMaxObservationAgeMs: 60_000,
     clockSkewToleranceMs: 10 * 60_000,
     suspiciousScore: 25,
     rejectScore: 70,

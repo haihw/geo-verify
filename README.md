@@ -81,6 +81,29 @@ device: [`samples/README.md`](samples/README.md).
 5. The app receives the decision and an Ed25519-signed `decision_token`. **The app's own
    backend verifies the token** (or fetches the record with its secret key) before acting.
 
+## How location verification is tested so far
+
+**Short answer: only with simulated locations. The solution has not yet run on a physical phone,**
+so how often it catches real spoofing and how often it wrongly flags real users are not known yet.
+The rule weights are first guesses until field data comes in.
+
+What has been exercised, from most synthetic to most realistic:
+
+| Stage | What runs | Scenarios and results |
+|---|---|---|
+| 1. Scripted scenarios | Hand-written evidence documents ([`test-vectors/evidence/`](test-vectors/evidence)) fed to the risk engine and to the running backend (`npm run demo`) | 28 cases with expected decisions ([`decisions-v1.json`](test-vectors/decisions-v1.json)), including: genuine fix in Hanoi → `VERIFIED`; Android mock location → `REJECTED`; emulator teleporting Hanoi → Singapore with flat sensors → `REJECTED`; jailbreak indicators → `SUSPICIOUS`; GPS in Hanoi with IP or Wi-Fi in Singapore → `SUSPICIOUS`; impossible travel between verifications; wrong device clock; permission denied or approximate location → `UNABLE_TO_VERIFY` |
+| 2. Real SDK code, scripted sensors | Each SDK's full flow (challenge, collection, signing, upload, decision token) against a local backend, with injected GPS fixes and sensor readings (`scripts/interop.sh`) | Genuine fix → `VERIFIED`; simulated fix → `REJECTED`; approximate only → `UNABLE_TO_VERIFY`; root or jailbreak plus hooking → not verified; `high` level without attestation → `UNABLE_TO_VERIFY` |
+| 3. Sample apps in a simulator | The [sample apps](samples/README.md) in the iOS Simulator and the Android emulator, using the OS location APIs with a position set by `simctl location` / `adb emu geo fix` | Neither is verified, which is correct: Simulator → `REJECTED` (the OS marks the location as simulated); emulator → `SUSPICIOUS` (emulator build, motionless sensors) |
+
+Not tested yet. This is the device lab in [`docs/testing.md`](docs/testing.md#device-lab-adversarial-environment), needed before production:
+
+- **Real phones:** a genuine verification end to end, with real App Attest and Play Integrity.
+- **Real spoofing tools:** Fake GPS apps, Magisk with hiding modules, Frida and LSPosed location hooks, jailbreak location tweaks, external GPS accessories.
+- **Field runs** to measure false positives: commuting, highway, train, flight, underground, dense city, cross-border roaming, corporate VPN.
+- **Real Wi-Fi and cell scans** checked against a radio locator.
+
+Unit tests, CI and per-suite counts are in [`docs/testing.md`](docs/testing.md).
+
 ## Status
 
 Roadmap phases are those of [AGENT.md §17](AGENT.md#17-development-roadmap).

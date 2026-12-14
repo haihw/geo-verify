@@ -73,6 +73,48 @@ export interface DeviceCheckSection {
   token: string | null;
 }
 
+export type CellType = 'gsm' | 'wcdma' | 'tdscdma' | 'lte' | 'nr';
+
+/** A visible Wi-Fi access point. Never carries the network name (SSID). */
+export interface WifiAccessPoint {
+  /** Lowercase `aa:bb:cc:dd:ee:ff`; globally administered, unicast. */
+  bssid: string;
+  rssiDbm: number | null;
+  frequencyMhz: number | null;
+  connected: boolean | null;
+  /** Age of the scan result at collection time. */
+  ageMs: number | null;
+}
+
+/** A visible cell. Neighbour cells often carry only `pci`. */
+export interface CellTower {
+  type: CellType;
+  /** Strings: MNC `04` and `004` are different networks. */
+  mcc: string | null;
+  mnc: string | null;
+  /** LAC or TAC. */
+  areaCode: number | null;
+  /** CID, UTRAN CI, ECI or NCI. */
+  cellId: number | null;
+  pci: number | null;
+  signalDbm: number | null;
+  timingAdvance: number | null;
+  registered: boolean | null;
+  ageMs: number | null;
+}
+
+/**
+ * Schema 1.2: the radio environment (docs/protocol.md §6.4), sent when the challenge policy enables
+ * `radio`. Known positions of these transmitters are an estimate of where the device is that does
+ * not come from its location APIs.
+ */
+export interface RadioSection {
+  status: SectionStatus;
+  reason: UnavailableReason | null;
+  wifi: WifiAccessPoint[];
+  cells: CellTower[];
+}
+
 export interface Evidence {
   schemaVersion: string;
   challengeId: string;
@@ -93,4 +135,5 @@ export interface Evidence {
   network: NetworkSection;
   motion: MotionSection;
   deviceCheck: DeviceCheckSection;
+  radio: RadioSection;
 }
